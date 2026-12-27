@@ -103,9 +103,9 @@ const C = {
 };
 // The salmon on offer, in slot order. Told apart by size, shape and name as well as color.
 const SALMON = [
-  { name: 'KING', size: 1.25, back: '#1f7a5c', body: '#8fd0a8', spots: true },
-  { name: 'COHO', size: 1, back: C.fishBack, body: C.fish },
-  { name: 'PINK', size: 0.85, back: '#d1457a', body: '#ffb3cb', hump: true },
+  { name: 'KING', art: 'fish-king', size: 1.25, back: '#1f7a5c', body: '#8fd0a8', spots: true },
+  { name: 'COHO', art: 'fish-coho', size: 1, back: C.fishBack, body: C.fish },
+  { name: 'PINK', art: 'fish-pink', size: 0.85, back: '#d1457a', body: '#ffb3cb', hump: true },
 ];
 const COHO = SALMON[1];
 const SHIRTS = [C.pink, C.purple, C.blue, C.green, C.orange, C.grey];
@@ -113,20 +113,135 @@ const SKINS = ['#f6cfae', '#d9a072', '#a86b43', '#6f4429'];
 const HAIRS = ['#1f1a17', '#5c3a28', '#c98b3c', '#d8d8d8'];
 
 // ===========================================================================
-// SOUND HOOKS. Fill these in later; the game already calls them.
+// SOUND. To add one: put the file in sounds/, list it here, and call play() from its hook below.
+// List several takes of the same sound and the game picks one at random each time.
 // ===========================================================================
+const SOUND_FILES = {
+  throw: ['throw.wav'],
+  slap: ['slap.wav'],
+  catch: ['catch.wav'],
+};
+
 const sound = {
-  throw() {},
+  throw() { play('throw'); },
   flight() {},        // the fish is airborne: start a loop here...
   flightEnd() {},     // ...and stop it here
-  slap() {},
-  catch() {},
+  slap() { play('slap'); },
+  catch() { play('catch'); },
   gameOver() {},
   wrongFish() {},
   customerLeaves() {},
   rain() {},          // a shower begins: start a loop here...
   rainEnd() {},       // ...and stop it here
 };
+
+const AudioCtx = globalThis.AudioContext || globalThis.webkitAudioContext;
+const audio = AudioCtx ? new AudioCtx() : null;
+const takes = {};                 // sound name -> decoded recordings
+
+async function loadSound(name, file) {
+  try {
+    const res = await fetch('sounds/' + file);
+    if (!res.ok) throw new Error(res.status);
+    const data = await audio.decodeAudioData(await res.arrayBuffer());
+    (takes[name] ||= []).push(data);
+  } catch (err) { console.warn(`sounds/${file} didn't load, so it will be silent.`, err); }
+}
+if (audio) for (const name in SOUND_FILES) SOUND_FILES[name].forEach(file => loadSound(name, file));
+
+function play(name) {
+  if (!audio || !takes[name]) return;
+  // If the first touch is still waking the audio up, this waits and plays as soon as it's ready
+  const source = audio.createBufferSource();
+  source.buffer = pick(takes[name]);
+  source.connect(audio.destination);
+  source.start();
+}
+
+// Phones keep sound off until the player touches the screen
+const wakeAudio = () => { if (audio && audio.state !== 'running') audio.resume().catch(() => {}); };
+for (const type of ['pointerdown', 'pointerup', 'touchend']) addEventListener(type, wakeAudio);
+
+// ===========================================================================
+// SPRITES. PNG files in art/, one art pixel per image pixel; see art/README.md.
+// Frames sit side by side. (ax, ay) is the pixel in each frame that is placed at the entity's
+// position: the feet for people, the middle for fish. If a file is missing or the wrong size,
+// the entity is drawn in code instead.
+// ===========================================================================
+const ART = {
+  passerby:    { w: 24, h: 32, frames: 4, ax: 12, ay: 28 },    // walk, walk, slapped, slapped
+  customer:    { w: 24, h: 32, frames: 7, ax: 12, ay: 28 },    // wave, wave, holding, storm off x2, slapped x2
+  thrower:     { w: 24, h: 32, frames: 4, ax: 12, ay: 28 },    // empty-handed, holding, walk, walk
+  'fish-king': { w: 32, h: 16, frames: 1, ax: 16, ay: 8 },
+  'fish-coho': { w: 32, h: 16, frames: 1, ax: 16, ay: 8 },
+  'fish-pink': { w: 32, h: 16, frames: 1, ax: 16, ay: 8 },
+  slap:        { w: 32, h: 32, frames: 1, ax: 16, ay: 16 },
+  boss:        { w: 96, h: 96, frames: 2, ax: 28, ay: 90 },
+  background:  { w: 180, h: 320, frames: 1, ax: 0, ay: 0 },
+  stalls:      { w: 180, h: 320, frames: 1, ax: 0, ay: 0 },    // drawn over the crowd
+  gameover:    { w: 180, h: 320, frames: 1, ax: 0, ay: 0 },
+};
+const sprites = {};               // name -> image, once loaded
+
+// Colors in passerby.png and customer.png that are swapped to vary the crowd. The second of each
+// pair is for shading, and becomes a darker version of whatever the first turns into.
+const MARKERS = {
+  shirt: ['#ff7aa2', '#b85875'],
+  skin: ['#f6cfae', '#b1957d'],
+  hair: ['#a0522d', '#733b20'],
+};
+const SHADE = 0.72;
+
+function loadArt() {
+  const local = /^(localhost|127\.|\[::1\])/.test(globalThis.location?.host || '');
+  return Promise.all(Object.entries(ART).map(([name, a]) => new Promise(done => {
+    const img = new Image();
+    img.onload = () => {
+      if (img.width === a.w * a.frames && img.height === a.h) sprites[name] = img;
+      else console.warn(`art/${name}.png is ${img.width}x${img.height} but should be ${a.w * a.frames}x${a.h}; not using it.`);
+      done();
+    };
+    img.onerror = () => { console.warn(`art/${name}.png didn't load; drawing it in code.`); done(); };
+    img.src = `art/${name}.png` + (local ? '?' + Date.now() : '');   // while editing, always get the latest
+  })));
+}
+
+const rgb = hex => [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16));
+const recolored = {};             // cache of recolored sheets
+
+// colors: { shirt, skin, hair }, any of which may be left out
+function recolor(name, colors) {
+  const key = [name, colors.shirt, colors.skin, colors.hair].join();
+  if (recolored[key]) return recolored[key];
+  const img = sprites[name], c = document.createElement('canvas');
+  c.width = img.width; c.height = img.height;
+  const cg = c.getContext('2d');
+  cg.drawImage(img, 0, 0);
+  try {
+    const data = cg.getImageData(0, 0, c.width, c.height), px = data.data, swap = {};
+    for (const part in MARKERS) if (colors[part]) {
+      const to = rgb(colors[part]);
+      swap[rgb(MARKERS[part][0])] = to;
+      swap[rgb(MARKERS[part][1])] = to.map(v => Math.round(v * SHADE));
+    }
+    for (let i = 0; i < px.length; i += 4) {
+      const to = swap[[px[i], px[i + 1], px[i + 2]]];
+      if (to) [px[i], px[i + 1], px[i + 2]] = to;
+    }
+    cg.putImageData(data, 0, 0);
+  } catch { /* opened as a plain file, browsers don't allow this: everyone wears the marker colors */ }
+  return recolored[key] = c;
+}
+
+// Draws one frame and returns true, or returns false if that art isn't loaded
+function drawSprite(name, frame, x, y, { flip = false, colors = null } = {}) {
+  if (!sprites[name]) return false;
+  const a = ART[name], px = art(x), py = art(y), sheet = colors ? recolor(name, colors) : sprites[name];
+  if (flip) g.setTransform(-1, 0, 0, 1, 2 * px + 1, 0);
+  g.drawImage(sheet, frame * a.w, 0, a.w, a.h, px - a.ax, py - a.ay, a.w, a.h);
+  if (flip) g.setTransform(1, 0, 0, 1, 0, 0);
+  return true;
+}
 
 // ===========================================================================
 // PIXEL DRAWING. No canvas paths or fonts, because those get anti-aliased.
@@ -136,6 +251,7 @@ const AW = W / PIXEL, AH = H / PIXEL;
 const canvas = document.getElementById('game');
 canvas.width = AW; canvas.height = AH;
 const screen2d = canvas.getContext('2d');
+screen2d.imageSmoothingEnabled = false;
 let g = screen2d;                 // current target; swapped while baking backgrounds
 
 const art = v => Math.round(v / PIXEL);
@@ -227,12 +343,18 @@ function text(str, x, y, size, color, align = 'left', shadow = true) {
 }
 
 // ===========================================================================
-// ENTITY ART. One function per entity, so sprites can replace them one by one.
+// ENTITY ART. One function per entity: each uses its sprite, or draws itself in code without one.
 // People are positioned by their feet.
 // ===========================================================================
 
 // angle: 0 points right, -PI/2 points up
 function drawFish(x, y, angle, kind = COHO, scale = 1) {
+  if (sprites[kind.art] && scale === 1) {
+    g.setTransform(Math.cos(angle), Math.sin(angle), -Math.sin(angle), Math.cos(angle), art(x), art(y));
+    drawSprite(kind.art, 0, 0, 0);
+    g.setTransform(1, 0, 0, 1, 0, 0);
+    return;
+  }
   const s = scale * kind.size, c = Math.cos(angle), n = Math.sin(angle);
   const at = (px, py) => [x + (px * c - py * n) * s, y + (px * n + py * c) * s];
   const body = [], back = [];
@@ -275,7 +397,10 @@ function drawFigure(x, y, o) {
 }
 
 function drawPasserby(p) {
-  const frame = Math.floor(p.walked / 11) % 2;
+  const frame = Math.floor(p.walked / 11) % 2, flip = p.dir < 0;
+  if (p.fedUp) {
+    if (drawSprite('customer', (p.slapped ? 5 : 3) + frame, p.x, p.y, { flip, colors: { hair: p.hair } })) return;
+  } else if (drawSprite('passerby', (p.slapped ? 2 : 0) + frame, p.x, p.y, { flip, colors: p })) return;
   drawFigure(p.x, p.y, {
     frame, look: p.dir, shirt: p.shirt, hair: p.hair, skin: p.slapped || p.fedUp ? C.red : p.skin, pants: p.pants,
     left: p.slapped ? [-10, -8] : [frame ? -4 : -8, 12],
@@ -285,11 +410,13 @@ function drawPasserby(p) {
 
 // served: the salmon they just caught, if any
 function drawCustomer(c, time, served) {
-  const up = served || Math.floor(time * 4) % 2;
-  drawFigure(c.x, CUSTOMER_Y, {
-    shirt: C.yellow, hair: c.hair, skin: c.skin, pants: C.woodDark,
-    left: up ? [-11, -14] : [-13, -7], right: up ? [11, -14] : [13, -7],
-  });
+  const wave = Math.floor(time * 4) % 2, up = served || wave;
+  if (!drawSprite('customer', served ? 2 : wave, c.x, CUSTOMER_Y, { colors: { skin: c.skin, hair: c.hair } })) {
+    drawFigure(c.x, CUSTOMER_Y, {
+      shirt: C.yellow, hair: c.hair, skin: c.skin, pants: C.woodDark,
+      left: up ? [-11, -14] : [-13, -7], right: up ? [11, -14] : [13, -7],
+    });
+  }
   if (served) drawFish(c.x, CUSTOMER_Y - 50, 0, served);
 }
 
@@ -301,28 +428,34 @@ function drawOrder(c) {
   rect(x, y + 2, 54, 40, paper);
   rect(x + 2, y, 50, 44, paper);
   poly([[c.x - 5, y + 44], [c.x + 5, y + 44], [c.x, y + 52]], paper);
-  drawFish(c.x, y + 12, 0, c.wants, 0.9);
+  drawFish(c.x, y + 12, 0, c.wants);
   text(c.wants.name, c.x, y + 23, 1, C.ink, 'center', false);
   rect(x + 5, y + 36, 44, 4, C.grey);
   if (left > 0) rect(x + 5, y + 36, 44 * left, 4, late ? C.red : C.green);
 }
 
-// held: the salmon in hand, if any
-function drawThrower(aim, held) {
-  const reach = held ? [4, -18] : [8, 12];
-  drawFigure(THROWER_X, THROWER_Y, {
-    shirt: C.orange, skin: SKINS[1], pants: C.ink,
+// frame: 0 empty-handed, 1 holding a fish up, 2 and 3 walking out
+function drawThrowerFigure(x, y, frame) {
+  if (drawSprite('thrower', frame, x, y)) return;
+  const reach = [[8, 12], [4, -18], [3, 14], [3, 14]][frame];
+  drawFigure(x, y, {
+    shirt: C.orange, skin: SKINS[1], pants: C.ink, frame: frame === 3 ? 1 : 0, look: frame > 1 ? 1 : 0,
     left: [-reach[0], reach[1]], right: reach,
   });
-  rect(THROWER_X - 4, THROWER_Y - 26, 8, 14, C.white);        // apron
-  rect(THROWER_X - 7, THROWER_Y - 48, 14, 5, C.red);          // cap
+  if (frame < 2) rect(x - 4, y - 26, 8, 14, C.white);         // apron
+  rect(x - 7, y - 48, 14, 5, C.red);                          // cap
+}
+
+// held: the salmon in hand, if any
+function drawThrower(aim, held) {
+  drawThrowerFigure(THROWER_X, THROWER_Y, held ? 1 : 0);
   if (held) drawFish(FISH_HOME.x, FISH_HOME.y, aim === null ? 0 : aim - Math.PI / 2, held);
 }
 
 // taken: the salmon the thumb has picked up, whose slot is empty
 function drawTray(taken) {
   SALMON.forEach((kind, i) => {
-    if (kind !== taken) drawFish(SLOT_X[i], TRAY.y + 17, 0, kind, 1.3);
+    if (kind !== taken) drawFish(SLOT_X[i], TRAY.y + 17, 0, kind);
     text(kind.name, SLOT_X[i], TRAY.y + 33, 1, C.ink, 'center', false);
   });
 }
@@ -335,7 +468,8 @@ function drawAimStub(aim) {
 }
 
 function drawBoss(x, y, time) {
-  const s = 3.4, jab = Math.floor(time * 5) % 2 * 2;
+  const frame = Math.floor(time * 5) % 2, s = 3.4, jab = frame * 2;
+  if (drawSprite('boss', frame, x, y)) return;
   drawFigure(x, y, { s, shirt: C.blue, skin: SKINS[0], pants: C.ink, left: [-9, 9], right: [22 + jab, -3] });
   const head = y - 40 * s;
   rect(x - 8 * s, y - 29 * s, 16 * s, 17 * s, C.white);                             // big apron
@@ -425,6 +559,16 @@ function drawHud() {
   }
 }
 
+function drawSlapStar(x, y) {
+  if (drawSprite('slap', 0, x, y)) return;
+  const star = [];
+  for (let i = 0; i < 16; i++) {
+    const a = i / 16 * Math.PI * 2, r = i % 2 ? 13 : 27;
+    star.push([x + Math.cos(a) * r, y + Math.sin(a) * r]);
+  }
+  poly(star, C.yellow);
+}
+
 function drawEffect(e) {
   const k = e.t / e.life;
   if (e.type === 'gone') {                                     // served customer blinks out
@@ -435,18 +579,21 @@ function drawEffect(e) {
   } else if (e.type === 'nope') {
     text('NOPE', e.x, CUSTOMER_Y + 24, 2, C.white, 'center');
   } else if (e.type === 'slap') {
-    const star = [];
-    for (let i = 0; i < 16; i++) {
-      const a = i / 16 * Math.PI * 2, r = i % 2 ? 13 : 27;
-      star.push([e.x + Math.cos(a) * r, e.y + Math.sin(a) * r]);
-    }
-    poly(star, C.yellow);
+    drawSlapStar(e.x, e.y);
     drawFish(e.x, e.y, e.angle, e.kind);
     text('SLAP!', Math.max(70, Math.min(W - 70, e.x)), e.textY, 3, C.white, 'center');
   }
 }
 
-// Backgrounds never change, so draw them once
+const DOOR_X = 286, OVER_FLOOR_Y = 440;                        // game over scene
+function drawGameOverScene() {
+  rect(0, 0, W, H, C.ink);
+  rect(0, 210, W, OVER_FLOOR_Y - 210, '#26304a');
+  rect(0, OVER_FLOOR_Y, W, 60, C.floor);
+  drawDoor(DOOR_X, OVER_FLOOR_Y);
+}
+
+// The coded backgrounds never change, so draw them once
 function bake(fn) {
   const c = document.createElement('canvas');
   c.width = AW; c.height = AH;
@@ -454,6 +601,7 @@ function bake(fn) {
   return c;
 }
 const floorLayer = bake(() => { drawFloor(); drawBackWall(); });
+const overLayer = bake(drawGameOverScene);
 const stallLayer = bake(() => {                                // drawn over the crowd
   const colors = [C.red, C.green, C.blue, C.orange];
   const top = BACK_WALL_Y + 2, h = (H - top) / 4;
@@ -711,11 +859,11 @@ function update(dt) {
 // RENDER
 // ===========================================================================
 function renderPlay() {
-  g.drawImage(floorLayer, 0, 0);
+  g.drawImage(sprites.background || floorLayer, 0, 0);
   if (rain.wet > 0) drawWetGround(rain.wet, clock);
   customers.forEach(c => drawCustomer(c, clock, null));
   [...crowd].sort((a, b) => a.y - b.y).forEach(drawPasserby);
-  g.drawImage(stallLayer, 0, 0);
+  g.drawImage(sprites.stalls || stallLayer, 0, 0);
 
   const held = drag && fishReady() ? drag.kind : null;
   const aim = held ? aimAngle() : null;
@@ -736,18 +884,10 @@ function renderPlay() {
 }
 
 function renderOver() {
-  const floorY = 440, doorX = 286;
-  rect(0, 0, W, H, C.ink);
-  rect(0, 210, W, floorY - 210, '#26304a');
-  rect(0, floorY, W, 60, C.floor);
-  drawDoor(doorX, floorY);
+  g.drawImage(sprites.gameover || overLayer, 0, 0);
   const x = 176 + overTime * 40;                               // the thrower trudges out
-  if (x < doorX) {
-    const frame = Math.floor(overTime * 4) % 2;
-    drawFigure(x, floorY + 14, { frame, look: 1, shirt: C.orange, skin: SKINS[1], left: [-3, 14], right: [3, 14] });
-    rect(x - 7, floorY - 34, 14, 5, C.red);
-  }
-  drawBoss(84, floorY + 24, overTime);
+  if (x < DOOR_X) drawThrowerFigure(x, OVER_FLOOR_Y + 14, 2 + Math.floor(overTime * 4) % 2);
+  drawBoss(84, OVER_FLOOR_Y + 24, overTime);
   text('GAME OVER', W / 2, 60, 4, C.red, 'center');
   text('SCORE ' + score, W / 2, 130, 3, C.white, 'center');
   if (overTime > GAME_OVER_LOCK && Math.floor(overTime * 2) % 2)
@@ -821,7 +961,8 @@ function loop(now) {
 
 fit();
 newGame();
-requestAnimationFrame(now => { last = now; loop(now); });
+const artWait = new Promise(done => setTimeout(done, 4000));   // on a bad connection, start anyway
+Promise.race([loadArt(), artWait]).then(() => requestAnimationFrame(now => { last = now; loop(now); }));
 </script>
 </body>
 </html>
