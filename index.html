@@ -23,6 +23,9 @@
 <script>
 'use strict';
 
+// Shown on the start and game over screens. Raise the last number for each version put online.
+const VERSION = '0.1.3';
+
 // ===========================================================================
 // TUNING. Distances are logical pixels (the world is W x H), times are seconds.
 // ===========================================================================
@@ -33,11 +36,11 @@ const PIXEL = 2;                  // size of one chunky art pixel, in logical pi
 const FISH_SPEED = 520;
 const FISH_SPIN = 14;             // radians per second
 const FISH_RADIUS = 7;            // for collisions
-const MAX_BOUNCES = 0;            // side-stall bounces allowed; 0 = hitting a stall is a miss
+let MAX_BOUNCES = 0;            // side-stall bounces allowed; 0 = hitting a stall is a miss
 const RELOAD_TIME = 0.2;          // pause before the next fish is in hand
-const AIM_PULL_BACK = true;       // true: drag away from the target (slingshot). false: drag toward it
+let AIM_PULL_BACK = true;       // true: drag away from the target (slingshot). false: drag toward it
 const MIN_DRAG = 14;              // shorter drags cancel the throw
-const PULL_POWER = false;         // true: a longer pull throws farther. false: every throw goes the full distance
+let PULL_POWER = false;         // true: a longer pull throws farther. false: every throw goes the full distance
 const FULL_PULL = 70;             // a drag this long throws the full distance
 const MIN_RANGE = 60, MAX_RANGE = 400;              // how far the shortest and longest pulls throw
 const MAX_AIM_ANGLE = 80;         // degrees either side of straight up
@@ -60,7 +63,7 @@ const CLEAR_SLACK = 6;            // a clear shot misses everyone by at least th
 const CLEAR_WINDOW = 0.35;        // ...and stays open this long, so a person can really take it
 
 // Customers
-const ORDER_SCORES = [0, 5, 10];   // score at which the 1st, 2nd and 3rd order can wait at once
+let ORDER_SCORES = [0, 5, 10];   // score at which the 1st, 2nd and 3rd order can wait at once
 const EXTRA_ARRIVAL_MIN = 0.5, EXTRA_ARRIVAL_MAX = 2;   // seconds before a 2nd or 3rd customer joins
 const CUSTOMER_Y = 128;
 const CUSTOMER_HIT = { w: 32, h: 46 };    // generous, so catches feel kind
@@ -68,7 +71,7 @@ const CUSTOMER_MARGIN = 28;       // keep this far from the stalls
 const CUSTOMER_GAP = 60;          // between waiting customers, so bubbles don't overlap (61 is the most that always fits)
 const CUSTOMER_MIN_MOVE = 70;     // a new customer keeps this far from a spot that was just vacated...
 const VACATED_TIME = 0.7;         // ...for this many seconds
-const CUSTOMER_PATIENCE = 10;     // seconds before a customer gives up and leaves
+let CUSTOMER_PATIENCE = 10;     // seconds before a customer gives up and leaves
 const PATIENCE_WARNING = 3;       // the bubble flashes for the last few seconds
 const FED_UP_SPEED = 75;          // how fast they walk forward to complain, and storm off after
 const COMPLAIN_ROWS = [240, 290]; // which rows (from ROWS) they come forward to
@@ -78,7 +81,7 @@ const COMPLAIN_TIME = 2.5;        // seconds they stand there complaining, block
 // Weather. Each spell is rain or snow; the throwing doesn't change.
 const SNOW_CHANCE = 0.3;          // how many spells are snow rather than rain
 const RAIN_PACE = 1.35;           // walking speed multiplier in a full shower
-const SNOW_PACE = 1;              // and in full snow
+let SNOW_PACE = 1;              // and in full snow
 const WEATHER_GAP_MIN = 25, WEATHER_GAP_MAX = 60;   // dry seconds between spells
 const WEATHER_LENGTH_MIN = 10, WEATHER_LENGTH_MAX = 20;
 const WEATHER_FADE = 2;           // seconds to build up and to die away
@@ -105,6 +108,35 @@ const SLOT_X = [82, 180, 278], SLOT_W = 98;         // one slot per salmon
 const SLOT_GRAB_PAD = 14;                           // extra thumb room above and below the tray
 
 const MUTE_BUTTON = { x: W / 2, w: 76, h: 34 };      // in the strip at the top; reaches up off the canvas too
+
+// ===========================================================================
+// PLAYTEST OPTIONS. Add these to the page address to try a variant for that visit only, such as
+//   ?bounces=1            or several at once:   ?bounces=2&patience=6
+// Anything out of range is ignored. Active options are listed beside the version number.
+//   bounces=0 to 5        times a fish can bounce off the side stalls
+//   power=1               a longer pull throws farther
+//   drag=toward           drag toward the target instead of pulling back
+//   orders=5,10           scores at which the 2nd and 3rd order can appear
+//   patience=2 to 60      seconds before a customer gives up
+//   snowpace=0.3 to 2     walking speed multiplier in snow
+// ===========================================================================
+const activeOptions = [];
+{
+  const params = new URLSearchParams(globalThis.location?.search || '');
+  const option = (name, pattern, apply) => {
+    const value = params.get(name);
+    if (value === null) return;
+    if (pattern.test(value) && apply(value) !== false) activeOptions.push(`${name} ${value}`);
+    else console.warn(`Ignored option ${name}=${value}`);
+  };
+  const number = /^\d+(\.\d+)?$/, within = (v, min, max) => +v >= min && +v <= max;
+  option('bounces', /^[0-5]$/, v => { MAX_BOUNCES = +v; });
+  option('power', /^[01]$/, v => { PULL_POWER = v === '1'; });
+  option('drag', /^(toward|back)$/, v => { AIM_PULL_BACK = v === 'back'; });
+  option('orders', /^\d+,\d+$/, v => { ORDER_SCORES = [0, ...v.split(',').map(Number)]; });
+  option('patience', number, v => within(v, 2, 60) && (CUSTOMER_PATIENCE = +v));
+  option('snowpace', number, v => within(v, 0.3, 2) && (SNOW_PACE = +v));
+}
 
 const STEP = 1 / 60;              // fixed simulation step
 
@@ -379,6 +411,7 @@ const FONT = {
   3: '111/001/011/001/111', 4: '101/101/111/001/001', 5: '111/100/111/001/111',
   6: '111/100/111/101/111', 7: '111/001/001/010/010', 8: '111/101/111/101/111',
   9: '111/101/111/001/111', '+': '000/010/111/010/000', '!': '1/1/1/0/1',
+  '.': '0/0/0/0/1', '-': '000/000/111/000/000',
   '#': '01010/11111/01010/11111/01010', '@': '01110/10101/10111/10000/01110', ' ': '00/00/00/00/00',
 };
 for (const k in FONT) FONT[k] = FONT[k].split('/');
@@ -1036,8 +1069,16 @@ function renderOver() {
     text('TAP TO RESTART', W / 2, 540, 2, C.yellow, 'center');
 }
 
+// Small print: the version, and any playtest options in use
+function drawVersion() {
+  let line = [`V${VERSION}`, ...activeOptions].join('  ').toUpperCase().replace(/,/g, '-');
+  if (line.length > 36) line = `V${VERSION}  ${activeOptions.length} OPTIONS ON`;    // too wide to list
+  text(line, W / 2, 624, 1, C.grey, 'center');
+}
+
 function render() {
   if (mode === 'over') renderOver(); else renderPlay();
+  if (mode !== 'play') drawVersion();
   drawMuteButton();
   const shake = freeze > 0 ? (Math.floor(freeze * 40) % 2 ? 2 : -2) : 0;
   canvas.style.transform = shake ? `translateX(${shake}px)` : '';
