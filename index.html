@@ -24,7 +24,7 @@
 'use strict';
 
 // Shown on the start and game over screens. Raise the last number for each version put online.
-const VERSION = '0.1.12';
+const VERSION = '0.1.13';
 
 // ===========================================================================
 // TUNING. Distances are logical pixels (the world is W x H), times are seconds.
@@ -40,7 +40,7 @@ let MAX_BOUNCES = 1;            // side-stall bounces allowed; 0 = hitting a sta
 const RELOAD_TIME = 0.2;          // pause before the next fish is in hand
 let AIM_STYLE = 'both';         // 'toward': drag up toward the target. 'back': pull down, away from it (slingshot). 'both': either
 const MIN_DRAG = 14;              // shorter drags cancel the throw
-let PULL_POWER = true;          // true: a longer drag throws farther. false: every throw goes the full distance
+let PULL_POWER = false;         // false: every throw is full strength, so only the angle matters. true: a longer drag throws farther
 let FULL_PUSH = 90;             // a drag this long throws all the way to the back; longer makes the ring move slower
 let FULL_PULL = 110;            // the same for pulling back, where there's less room for the thumb
 const LEAST_FULL_PULL = 70;       // it shrinks as far as this if the thumb starts low, with less room below it
@@ -123,7 +123,7 @@ const MUTE_BUTTON = { x: W / 2, w: 76, h: 34 };      // in the strip at the top;
 //   ?bounces=0            or several at once:   ?bounces=2&patience=6
 // Anything out of range is ignored. Any that differ from the defaults are listed under the version number.
 //   bounces=0 to 5        (normally 1) times a fish can bounce off the side stalls
-//   power=0               every throw goes the full distance, however short the drag
+//   power=1               a longer drag throws farther, with a marker where the fish will land (normally off)
 //   aim=quick             the old aiming: the ring moves faster and shows every shake
 //   drag=toward or back   allow only dragging toward the target, or only pulling back like a slingshot (normally both)
 //   earn=0 to 9           (normally 3) catches that earn back a slap; 0 = slaps are never forgiven
