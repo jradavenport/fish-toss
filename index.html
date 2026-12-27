@@ -24,7 +24,7 @@
 'use strict';
 
 // Shown on the start and game over screens. Raise the last number for each version put online.
-const VERSION = '0.1.3';
+const VERSION = '0.1.4';
 
 // ===========================================================================
 // TUNING. Distances are logical pixels (the world is W x H), times are seconds.
@@ -36,7 +36,7 @@ const PIXEL = 2;                  // size of one chunky art pixel, in logical pi
 const FISH_SPEED = 520;
 const FISH_SPIN = 14;             // radians per second
 const FISH_RADIUS = 7;            // for collisions
-let MAX_BOUNCES = 0;            // side-stall bounces allowed; 0 = hitting a stall is a miss
+let MAX_BOUNCES = 1;            // side-stall bounces allowed; 0 = hitting a stall is a miss
 const RELOAD_TIME = 0.2;          // pause before the next fish is in hand
 let AIM_PULL_BACK = true;       // true: drag away from the target (slingshot). false: drag toward it
 const MIN_DRAG = 14;              // shorter drags cancel the throw
@@ -113,7 +113,7 @@ const MUTE_BUTTON = { x: W / 2, w: 76, h: 34 };      // in the strip at the top;
 // PLAYTEST OPTIONS. Add these to the page address to try a variant for that visit only, such as
 //   ?bounces=1            or several at once:   ?bounces=2&patience=6
 // Anything out of range is ignored. Active options are listed beside the version number.
-//   bounces=0 to 5        times a fish can bounce off the side stalls
+//   bounces=0 to 5        (normally 1) times a fish can bounce off the side stalls
 //   power=1               a longer pull throws farther
 //   drag=toward           drag toward the target instead of pulling back
 //   orders=5,10           scores at which the 2nd and 3rd order can appear
