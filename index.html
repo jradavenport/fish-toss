@@ -70,7 +70,10 @@ const CUSTOMER_MIN_MOVE = 70;     // a new customer keeps this far from a spot t
 const VACATED_TIME = 0.7;         // ...for this many seconds
 const CUSTOMER_PATIENCE = 10;     // seconds before a customer gives up and leaves
 const PATIENCE_WARNING = 3;       // the bubble flashes for the last few seconds
-const FED_UP_SPEED = 75;          // how fast they storm off through the crowd
+const FED_UP_SPEED = 75;          // how fast they walk forward to complain, and storm off after
+const COMPLAIN_ROWS = [240, 290]; // which rows (from ROWS) they come forward to
+const STOMP_SPEED = 90;           // how fast angry people stamp their feet
+const COMPLAIN_TIME = 2.5;        // seconds they stand there complaining, blocking shots
 
 // Weather. Each spell is rain or snow; the throwing doesn't change.
 const SNOW_CHANCE = 0.3;          // how many spells are snow rather than rain
@@ -86,6 +89,7 @@ const RAIN_SPEED = 620;
 
 // Rules
 const SLAP_LIMIT = 3;
+const SLAPPED_STOP = 1.2;         // seconds a slapped passer-by stands there fuming before walking on
 const SLAP_FREEZE = 0.35;
 const FINAL_SLAP_FREEZE = 0.9;
 const TAP_SLOP = 14;              // a touch that moves further than this isn't a tap
@@ -374,7 +378,8 @@ const FONT = {
   0: '111/101/101/101/111', 1: '01/11/01/01/01', 2: '111/001/111/100/111',
   3: '111/001/011/001/111', 4: '101/101/111/001/001', 5: '111/100/111/001/111',
   6: '111/100/111/101/111', 7: '111/001/001/010/010', 8: '111/101/111/101/111',
-  9: '111/101/111/001/111', '+': '000/010/111/010/000', '!': '1/1/1/0/1', ' ': '00/00/00/00/00',
+  9: '111/101/111/001/111', '+': '000/010/111/010/000', '!': '1/1/1/0/1',
+  '#': '01010/11111/01010/11111/01010', '@': '01110/10101/10111/10000/01110', ' ': '00/00/00/00/00',
 };
 for (const k in FONT) FONT[k] = FONT[k].split('/');
 
@@ -660,6 +665,15 @@ function drawHud() {
   }
 }
 
+// A speech bubble of unprintable words over anyone who has stopped to be angry
+function drawGrumble(p) {
+  const words = p.stun > 0 ? '!!' : '#@!', half = p.stun > 0 ? 8 : 18;
+  const y = p.y - 70 - Math.floor(p.walked / 11) % 2 * 2;
+  rect(p.x - half, y, half * 2, 18, C.white);
+  poly([[p.x - 3, y + 18], [p.x + 3, y + 18], [p.x, y + 23]], C.white);
+  text(words, p.x + 1, y + 4, 1, C.red, 'center', false);
+}
+
 function drawSlapStar(x, y) {
   if (drawSprite('slap', 0, x, y)) return;
   const star = [];
@@ -771,11 +785,11 @@ function removeCustomer(c) {
   vacated.push({ x: c.x, left: VACATED_TIME });
 }
 
-// Out of patience: they walk down into a row of the crowd, then off to one side
+// Out of patience: they walk forward into the crowd, stand there complaining, then storm off to one side
 function customerLeaves(c) {
   crowd.push({
-    x: c.x, y: CUSTOMER_Y, row: pickRow(ROWS), dir: pick([-1, 1]), speed: FED_UP_SPEED, walked: 0,
-    slapped: false, fedUp: true, shirt: C.yellow, pants: C.woodDark, skin: c.skin, hair: c.hair,
+    x: c.x, y: CUSTOMER_Y, row: pickRow(COMPLAIN_ROWS), dir: pick([-1, 1]), speed: FED_UP_SPEED, walked: 0,
+    slapped: false, stun: 0, fedUp: true, complain: COMPLAIN_TIME, shirt: C.yellow, pants: C.woodDark, skin: c.skin, hair: c.hair,
   });
   removeCustomer(c);
   sound.customerLeaves();
@@ -810,7 +824,7 @@ function spawnPasserby() {
   if (!free.length) return;
   const row = pickRow(free);
   crowd.push({
-    x, y: row, row, dir, speed: rand(CROWD_SPEED_MIN, CROWD_SPEED_MAX), walked: 0, slapped: false,
+    x, y: row, row, dir, speed: rand(CROWD_SPEED_MIN, CROWD_SPEED_MAX), walked: 0, slapped: false, stun: 0,
     shirt: pick(SHIRTS), skin: pick(SKINS), hair: pick(HAIRS),
   });
 }
@@ -823,7 +837,7 @@ function shotIsClear() {
     const across = c.x + offset - FISH_HOME.x, len = Math.hypot(across, up);
     const vx = across / len * FISH_SPEED, vy = up / len * FISH_SPEED;
     return crowd.every(p => {
-      const walk = p.y < p.row ? 0 : p.dir * p.speed * pace;
+      const walk = p.y < p.row || isStanding(p) ? 0 : p.dir * p.speed * pace;
       const gap = t => FISH_HOME.x + vx * t - (p.x + walk * t);
       const enter = gap((FISH_HOME.y - p.y - FISH_RADIUS) / vy);
       const leave = gap((FISH_HOME.y - p.y + PERSON_HIT.h + FISH_RADIUS) / vy);
@@ -837,6 +851,9 @@ function updateRelief(dt) {
   if (clearFor >= CLEAR_WINDOW) blockedFor = 0;
 }
 
+// Stopped to fume about a slap, or to complain about the service
+const isStanding = p => p.stun > 0 || (p.complain > 0 && p.y >= p.row);
+
 function updateCrowd(dt) {
   if (blockedFor <= MAX_BLOCKED) spawnIn -= dt;
   if (spawnIn <= 0) {
@@ -844,6 +861,11 @@ function updateCrowd(dt) {
     spawnIn += SPAWN_INTERVAL * rand(1 - SPAWN_JITTER, 1 + SPAWN_JITTER);
   }
   for (const p of crowd) {
+    if (isStanding(p)) {
+      if (p.stun > 0) p.stun -= dt; else p.complain -= dt;
+      p.walked += STOMP_SPEED * dt;                            // stamping on the spot
+      continue;
+    }
     if (p.y < p.row) p.y = Math.min(p.row, p.y + p.speed * pace * dt);
     else p.x += p.dir * p.speed * pace * dt;
     p.walked += p.speed * pace * dt;
@@ -928,6 +950,7 @@ function updateFish(dt) {
     if (victim) {
       slaps++;
       victim.slapped = true;
+      victim.stun = SLAPPED_STOP;
       freeze = slaps >= SLAP_LIMIT ? FINAL_SLAP_FREEZE : SLAP_FREEZE;
       effects.push({ type: 'slap', kind: fish.kind, x: fish.x, y: fish.y, angle: fish.angle, textY: victim.y - 86, t: 0, life: 0.05 });
       dropFish(Math.max(0, victim.y - fish.y));
@@ -987,6 +1010,7 @@ function renderPlay() {
   drawThrower(aim, held);
   if (wet > 0) { if (snowing) drawSnow(wet, clock); else drawRain(wet, clock); }
   if (aim !== null) drawAimStub(aim, throwRange());
+  if (freeze <= 0) crowd.filter(isStanding).forEach(drawGrumble);
   customers.forEach(drawOrder);
   effects.forEach(drawEffect);
   if (fish) drawFish(fish.x, fish.y, fish.angle, fish.kind);
