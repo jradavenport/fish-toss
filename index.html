@@ -37,8 +37,11 @@ const MAX_BOUNCES = 0;            // side-stall bounces allowed; 0 = hitting a s
 const RELOAD_TIME = 0.2;          // pause before the next fish is in hand
 const AIM_PULL_BACK = true;       // true: drag away from the target (slingshot). false: drag toward it
 const MIN_DRAG = 14;              // shorter drags cancel the throw
+const PULL_POWER = true;          // true: a longer pull throws farther. false: every throw goes the full distance
+const FULL_PULL = 70;             // a drag this long throws the full distance
+const MIN_RANGE = 60, MAX_RANGE = 400;              // how far the shortest and longest pulls throw
 const MAX_AIM_ANGLE = 80;         // degrees either side of straight up
-const AIM_STUB_START = 28, AIM_STUB_LENGTH = 40;
+const AIM_STUB_START = 28, AIM_STUB_MIN = 12, AIM_STUB_MAX = 56;   // the stub grows with the pull
 
 // Crowd
 const ROWS = [190, 240, 290, 340, 390];   // floor line (feet) of each row
@@ -69,11 +72,15 @@ const CUSTOMER_PATIENCE = 10;     // seconds before a customer gives up and leav
 const PATIENCE_WARNING = 3;       // the bubble flashes for the last few seconds
 const FED_UP_SPEED = 75;          // how fast they storm off through the crowd
 
-// Rain (people walk faster in it; the throwing doesn't change)
+// Weather. Each spell is rain or snow; the throwing doesn't change.
+const SNOW_CHANCE = 0.3;          // how many spells are snow rather than rain
 const RAIN_PACE = 1.35;           // walking speed multiplier in a full shower
-const RAIN_GAP_MIN = 25, RAIN_GAP_MAX = 60;         // dry seconds between showers
-const RAIN_LENGTH_MIN = 10, RAIN_LENGTH_MAX = 20;
-const RAIN_FADE = 2;              // seconds to build up and to die away
+const SNOW_PACE = 1;              // and in full snow
+const WEATHER_GAP_MIN = 25, WEATHER_GAP_MAX = 60;   // dry seconds between spells
+const WEATHER_LENGTH_MIN = 10, WEATHER_LENGTH_MAX = 20;
+const WEATHER_FADE = 2;           // seconds to build up and to die away
+const SNOW_FLAKES = 110, SNOW_PATCHES = 90;
+const SNOW_SPEED = 60;
 const RAIN_DROPS = 80, RAIN_SPLASHES = 26;
 const RAIN_SPEED = 620;
 
@@ -92,6 +99,8 @@ const FISH_HOME = { x: THROWER_X, y: 440 };         // where a held fish is thro
 const TRAY = { y: 510, h: 48 };                     // the ice tray holding the salmon
 const SLOT_X = [82, 180, 278], SLOT_W = 98;         // one slot per salmon
 const SLOT_GRAB_PAD = 14;                           // extra thumb room above and below the tray
+
+const MUTE_BUTTON = { x: W / 2, w: 76, h: 34 };      // in the strip at the top; reaches up off the canvas too
 
 const STEP = 1 / 60;              // fixed simulation step
 
@@ -136,8 +145,45 @@ const sound = {
   rainEnd() {},       // ...and stop it here
 };
 
+// Play even when an iPhone's silent switch is on, as arc-79 does. Newer Safari has a setting for it.
+// Older iPhones need a looping silent <audio> element, which can only start from a tap.
+// While muted, let go again so the player's own music isn't interrupted.
+let silentLoop = null;
+function playThroughSilentSwitch(fromTouch = false) {
+  const session = globalThis.navigator?.audioSession;
+  if (session) {
+    try { session.type = muted ? 'ambient' : 'playback'; } catch { /* not supported */ }
+    return;
+  }
+  if (!fromTouch || !/iPhone|iPad|iPod/.test(navigator.userAgent)) return;
+  if (muted) { silentLoop?.pause(); return; }
+  if (!silentLoop) {
+    const n = 800, v = new DataView(new ArrayBuffer(44 + n));  // a tiny WAV of 8-bit silence
+    const str = (at, t) => [...t].forEach((ch, i) => v.setUint8(at + i, ch.charCodeAt(0)));
+    str(0, 'RIFF'); v.setUint32(4, 36 + n, true); str(8, 'WAVEfmt '); v.setUint32(16, 16, true);
+    v.setUint16(20, 1, true); v.setUint16(22, 1, true); v.setUint32(24, 8000, true); v.setUint32(28, 8000, true);
+    v.setUint16(32, 1, true); v.setUint16(34, 8, true); str(36, 'data'); v.setUint32(40, n, true);
+    for (let i = 0; i < n; i++) v.setUint8(44 + i, 128);
+    silentLoop = document.createElement('audio');
+    silentLoop.src = URL.createObjectURL(new Blob([v.buffer], { type: 'audio/wav' }));
+    silentLoop.loop = true;
+    silentLoop.setAttribute('playsinline', '');
+  }
+  if (silentLoop.paused) silentLoop.play().catch(() => {});
+}
+
+function toggleMute() {
+  muted = !muted;
+  if (master) master.gain.value = muted ? 0 : 1;               // also cuts sounds already playing
+  playThroughSilentSwitch(true);
+}
+
 const AudioCtx = globalThis.AudioContext || globalThis.webkitAudioContext;
+let muted = false;                // resets when the page reloads
+playThroughSilentSwitch();
 const audio = AudioCtx ? new AudioCtx() : null;
+const master = audio ? audio.createGain() : null;
+if (master) master.connect(audio.destination);
 const takes = {};                 // sound name -> decoded recordings
 
 async function loadSound(name, file) {
@@ -154,13 +200,14 @@ function play(name) {
   if (!audio || !takes[name] || audio.state !== 'running') return;
   const source = audio.createBufferSource();
   source.buffer = pick(takes[name]);
-  source.connect(audio.destination);
+  source.connect(master);
   source.start();
 }
 
 // Phones keep sound off until the player touches the screen. On iPhones a tap counts but a drag
 // doesn't, and throwing is a drag, so the game opens with a tap-to-start screen.
 function wakeAudio() {
+  playThroughSilentSwitch(true);
   if (!audio || audio.state === 'running') return;
   audio.resume().catch(() => {});
   const silence = audio.createBufferSource();                  // older iPhones also need a sound started by the tap
@@ -469,10 +516,14 @@ function drawTray(taken) {
   });
 }
 
-function drawAimStub(aim) {
+// White at first, then yellow once the throw is long enough to reach the customers
+function drawAimStub(aim, range) {
+  const power = PULL_POWER ? (range - MIN_RANGE) / (MAX_RANGE - MIN_RANGE) : 0.6;
+  const length = AIM_STUB_MIN + (AIM_STUB_MAX - AIM_STUB_MIN) * power;
+  const reaches = FISH_HOME.y - Math.cos(aim) * range < CUSTOMER_Y + FISH_RADIUS;
   for (let i = 0; i < 4; i++) {
-    const d = AIM_STUB_START + AIM_STUB_LENGTH * i / 3;
-    rect(FISH_HOME.x + Math.sin(aim) * d - 2, FISH_HOME.y - Math.cos(aim) * d - 2, 4, 4, C.yellow);
+    const d = AIM_STUB_START + length * i / 3;
+    rect(FISH_HOME.x + Math.sin(aim) * d - 2, FISH_HOME.y - Math.cos(aim) * d - 2, 4, 4, reaches ? C.yellow : C.white);
   }
 }
 
@@ -530,8 +581,8 @@ function drawStall(side, y, h, color) {
   rect(x, y + h - 8, STALL_W, 8, C.woodDark);
 }
 
-// Rain is worked out from the clock, so there are no drops to keep track of.
-// wet runs from 0 (dry) to 1 (full shower).
+// Rain and snow are worked out from the clock, so there are no drops to keep track of.
+// wet runs from 0 (dry) to 1 (full rain or snow).
 const scatter = (i, salt) => { const v = Math.sin(i * 127.1 + salt * 311.7) * 43758.5453; return v - Math.floor(v); };
 
 function drawWetGround(wet, time) {
@@ -557,6 +608,47 @@ function drawRain(wet, time) {
     line(x, y, x - 2, y + 12, 2, C.ice);
   }
   g.globalAlpha = 1;
+}
+
+function drawSnowyGround(wet) {
+  g.globalAlpha = wet * 0.85;
+  rect(0, 28, W, 20, '#a9b3c2');                               // pale clouds over the bay
+  g.globalAlpha = wet * 0.14;
+  rect(0, 28, W, H - 28, C.white);
+  g.globalAlpha = 0.75;
+  for (let i = 0; i < SNOW_PATCHES * wet; i++) {               // it settles patch by patch, and melts in reverse
+    const x = STALL_W + scatter(i, 6) * (W - STALL_W * 2 - 22), y = 88 + scatter(i, 7) * (H - 96);
+    if (y > TRAY.y - 8 && y < TRAY.y + TRAY.h + 6) continue;   // not on the fish
+    const w = 8 + scatter(i, 8) * 14;
+    rect(x, y, w, 4, C.white);
+    rect(x + 3, y - 2, w - 6, 2, C.white);
+  }
+  g.globalAlpha = 1;
+}
+
+function drawSnow(wet, time) {
+  const top = 28, span = H - top;
+  g.globalAlpha = 0.9;
+  for (let i = 0; i < SNOW_FLAKES * wet; i++) {
+    const size = scatter(i, 3) < 0.35 ? 4 : 2;                 // big flakes fall faster, so they look nearer
+    const y = top + (time * SNOW_SPEED * (size === 4 ? 1.3 : 0.8) + scatter(i, 4) * span) % span;
+    const x = (scatter(i, 5) * W + Math.sin(time * 1.3 + i) * 10 + W) % W;
+    rect(x, y, size, size, C.white);
+  }
+  g.globalAlpha = 1;
+}
+
+function drawMuteButton() {
+  const x = MUTE_BUTTON.x, col = muted ? '#5b647f' : C.white;
+  rect(x - 10, 11, 4, 6, col);
+  poly([[x - 6, 11], [x, 6], [x, 22], [x - 6, 17]], col);
+  if (muted) {
+    line(x + 4, 11, x + 10, 17, 2, C.red);
+    line(x + 10, 11, x + 4, 17, 2, C.red);
+  } else {
+    rect(x + 4, 11, 2, 6, col);
+    rect(x + 8, 7, 2, 14, col);
+  }
 }
 
 function drawHud() {
@@ -629,8 +721,8 @@ let score, slaps, crowd, fish, effects;
 let customers, vacated, arriveIn; // who's waiting, spots just left as { x, left }, seconds to the next extra arrival
 let clock, spawnIn, reload, freeze, overTime, hasThrown;
 let blockedFor, clearFor;         // crowd relief: seconds without / with a clear shot
-let pace;                         // everyone's walking speed multiplier, raised by rain
-let rain;                         // { on, left, wet }: seconds left in this spell, and how heavy it is
+let pace;                         // everyone's walking speed multiplier, set by the weather
+let weather;                      // { kind, on, left, wet }: 'rain' or 'snow', seconds left in this spell, how heavy it is
 let drag = null;                  // { id, kind, x0, y0, x, y } while the thumb is down
 
 const rand = (a, b) => a + Math.random() * (b - a);
@@ -644,8 +736,8 @@ function pickRow(rows) {
 }
 
 function newGame() {
-  if (rain && rain.on) sound.rainEnd();
-  rain = { on: false, left: rand(0, RAIN_GAP_MAX), wet: 0 };   // the first shower may come early
+  if (weather && weather.on && weather.kind === 'rain') sound.rainEnd();
+  weather = { kind: 'rain', on: false, left: rand(0, WEATHER_GAP_MAX), wet: 0 };   // the first spell may come early
   mode = 'play';
   score = slaps = 0;
   crowd = []; effects = []; fish = null; drag = null;
@@ -699,15 +791,17 @@ function updateCustomers(dt) {
   if (!customers.length || arriveIn <= 0) addCustomer();       // someone is always waiting; extras trickle in
 }
 
-function updateRain(dt) {
-  rain.left -= dt;
-  if (rain.left <= 0) {
-    rain.on = !rain.on;
-    rain.left = rain.on ? rand(RAIN_LENGTH_MIN, RAIN_LENGTH_MAX) : rand(RAIN_GAP_MIN, RAIN_GAP_MAX);
-    if (rain.on) sound.rain(); else sound.rainEnd();
+function updateWeather(dt) {
+  const w = weather;
+  w.left -= dt;
+  if (w.left <= 0) {
+    w.on = !w.on;
+    if (w.on) w.kind = Math.random() < SNOW_CHANCE ? 'snow' : 'rain';
+    w.left = w.on ? rand(WEATHER_LENGTH_MIN, WEATHER_LENGTH_MAX) : rand(WEATHER_GAP_MIN, WEATHER_GAP_MAX);
+    if (w.kind === 'rain') { if (w.on) sound.rain(); else sound.rainEnd(); }
   }
-  rain.wet = Math.max(0, Math.min(1, rain.wet + (rain.on ? dt : -dt) / RAIN_FADE));
-  pace = 1 + (RAIN_PACE - 1) * rain.wet;                       // eases in and out with the shower
+  w.wet = Math.max(0, Math.min(1, w.wet + (w.on ? dt : -dt) / WEATHER_FADE));
+  pace = 1 + ((w.kind === 'snow' ? SNOW_PACE : RAIN_PACE) - 1) * w.wet;   // eases in and out with the weather
 }
 
 function spawnPasserby() {
@@ -769,9 +863,17 @@ function aimAngle() {
 
 const fishReady = () => mode === 'play' && !fish && reload <= 0 && freeze <= 0;
 
-function throwFish(aim, kind) {
+// How far the current drag would throw
+function throwRange() {
+  if (!PULL_POWER) return MAX_RANGE;
+  const pull = Math.hypot(drag.x - drag.x0, drag.y - drag.y0);
+  const power = Math.max(0, Math.min(1, (pull - MIN_DRAG) / (FULL_PULL - MIN_DRAG)));
+  return MIN_RANGE + (MAX_RANGE - MIN_RANGE) * power;
+}
+
+function throwFish(aim, kind, range = MAX_RANGE) {
   fish = {
-    kind,
+    kind, range, flown: 0,
     x: FISH_HOME.x, y: FISH_HOME.y, vx: Math.sin(aim) * FISH_SPEED, vy: -Math.cos(aim) * FISH_SPEED,
     angle: aim - Math.PI / 2, spin: aim < 0 ? -FISH_SPIN : FISH_SPIN, bounces: 0,
   };
@@ -803,6 +905,7 @@ function updateFish(dt) {
   for (let i = 0; i < n; i++) {
     fish.x += fish.vx * dt / n;
     fish.y += fish.vy * dt / n;
+    fish.flown += FISH_SPEED * dt / n;
 
     const customer = customers.find(c => touches(c.x, CUSTOMER_Y, CUSTOMER_HIT));
     if (customer) {
@@ -841,6 +944,7 @@ function updateFish(dt) {
       fish.spin *= -1;
     }
     if (fish.y < BACK_WALL_Y + FISH_RADIUS) { dropFish(16); endFlight(); return; }
+    if (PULL_POWER && fish.flown >= fish.range) { dropFish(6); endFlight(); return; }   // fell short
   }
 }
 
@@ -857,7 +961,7 @@ function update(dt) {
     return;
   }
   reload -= dt;
-  updateRain(dt);
+  updateWeather(dt);
   updateRelief(dt);
   updateCrowd(dt);
   if (fish) updateFish(dt);
@@ -871,7 +975,8 @@ function update(dt) {
 // ===========================================================================
 function renderPlay() {
   g.drawImage(sprites.background || floorLayer, 0, 0);
-  if (rain.wet > 0) drawWetGround(rain.wet, clock);
+  const { wet } = weather, snowing = weather.kind === 'snow';
+  if (wet > 0) { if (snowing) drawSnowyGround(wet); else drawWetGround(wet, clock); }
   customers.forEach(c => drawCustomer(c, clock, null));
   [...crowd].sort((a, b) => a.y - b.y).forEach(drawPasserby);
   g.drawImage(sprites.stalls || stallLayer, 0, 0);
@@ -880,8 +985,8 @@ function renderPlay() {
   const aim = held ? aimAngle() : null;
   drawTray(drag && drag.kind);
   drawThrower(aim, held);
-  if (rain.wet > 0) drawRain(rain.wet, clock);
-  if (aim !== null) drawAimStub(aim);
+  if (wet > 0) { if (snowing) drawSnow(wet, clock); else drawRain(wet, clock); }
+  if (aim !== null) drawAimStub(aim, throwRange());
   customers.forEach(drawOrder);
   effects.forEach(drawEffect);
   if (fish) drawFish(fish.x, fish.y, fish.angle, fish.kind);
@@ -908,9 +1013,10 @@ function renderOver() {
 }
 
 function render() {
+  if (mode === 'over') renderOver(); else renderPlay();
+  drawMuteButton();
   const shake = freeze > 0 ? (Math.floor(freeze * 40) % 2 ? 2 : -2) : 0;
   canvas.style.transform = shake ? `translateX(${shake}px)` : '';
-  if (mode === 'over') renderOver(); else renderPlay();
 }
 
 // ===========================================================================
@@ -924,6 +1030,7 @@ function toWorld(e) {
 addEventListener('pointerdown', e => {
   if (e.button !== 0) return;
   const p = toWorld(e);
+  if (p.y < MUTE_BUTTON.h && Math.abs(p.x - MUTE_BUTTON.x) < MUTE_BUTTON.w / 2) { tap = null; toggleMute(); return; }
   tap = mode === 'play' ? null : { id: e.pointerId, ...p };
   if (tap || drag) return;                                     // one thumb only
   if (p.y < TRAY.y - SLOT_GRAB_PAD || p.y > TRAY.y + TRAY.h + SLOT_GRAB_PAD) return;
@@ -943,9 +1050,9 @@ addEventListener('pointerup', e => {
   }
   if (!drag || e.pointerId !== drag.id) return;
   Object.assign(drag, toWorld(e));
-  const aim = aimAngle(), kind = drag.kind;
+  const aim = aimAngle(), kind = drag.kind, range = throwRange();
   drag = null;
-  if (aim !== null && fishReady()) throwFish(aim, kind);
+  if (aim !== null && fishReady()) throwFish(aim, kind, range);
 });
 addEventListener('pointercancel', e => { if (drag && e.pointerId === drag.id) drag = null; });
 addEventListener('blur', () => { drag = null; });
