@@ -1,0 +1,827 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Fish Toss</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="theme-color" content="#10131f">
+<style>
+  html, body {
+    margin: 0; height: 100%; overflow: hidden; background: #10131f;
+    overscroll-behavior: none; touch-action: none;
+    -webkit-user-select: none; user-select: none;
+    -webkit-touch-callout: none; -webkit-tap-highlight-color: transparent;
+  }
+  body { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; }
+  canvas { display: block; touch-action: none; image-rendering: crisp-edges; image-rendering: pixelated; }
+</style>
+</head>
+<body>
+<canvas id="game"></canvas>
+<script>
+'use strict';
+
+// ===========================================================================
+// TUNING. Distances are logical pixels (the world is W x H), times are seconds.
+// ===========================================================================
+const W = 360, H = 640;
+const PIXEL = 2;                  // size of one chunky art pixel, in logical pixels
+
+// Throwing
+const FISH_SPEED = 520;
+const FISH_SPIN = 14;             // radians per second
+const FISH_RADIUS = 7;            // for collisions
+const MAX_BOUNCES = 0;            // side-stall bounces allowed; 0 = hitting a stall is a miss
+const RELOAD_TIME = 0.2;          // pause before the next fish is in hand
+const AIM_PULL_BACK = true;       // true: drag away from the target (slingshot). false: drag toward it
+const MIN_DRAG = 14;              // shorter drags cancel the throw
+const MAX_AIM_ANGLE = 80;         // degrees either side of straight up
+const AIM_STUB_START = 28, AIM_STUB_LENGTH = 40;
+
+// Crowd
+const ROWS = [190, 240, 290, 340, 390];   // floor line (feet) of each row
+const ROW_WEIGHTS = [1, 1, 1, 1, 0.5];     // how busy each row is; the bottom one blocks the most angles
+const CROWD_SPEED_MIN = 40, CROWD_SPEED_MAX = 85;
+const SPAWN_INTERVAL = 0.5;       // average seconds between passers-by, all rows together
+const SPAWN_JITTER = 0.5;         // +/- fraction of the interval
+const SPAWN_GAP = 44;             // keep a row's entrance clear by this much
+const CROWD_WARMUP = 8;           // seconds of crowd simulated before play starts
+const PERSON_HIT = { w: 14, h: 42 };
+
+// Crowd relief: if there's been no clear shot for a moment, nobody new enters until one opens.
+// Check the effect of any crowd change with: node crowd-check.js
+const MAX_BLOCKED = 0.5;          // seconds without a clear shot before new arrivals are held back
+const CLEAR_SLACK = 6;            // a clear shot misses everyone by at least this many pixels...
+const CLEAR_WINDOW = 0.35;        // ...and stays open this long, so a person can really take it
+
+// Customers
+const ORDER_SCORES = [0, 5, 10];   // score at which the 1st, 2nd and 3rd order can wait at once
+const EXTRA_ARRIVAL_MIN = 0.5, EXTRA_ARRIVAL_MAX = 2;   // seconds before a 2nd or 3rd customer joins
+const CUSTOMER_Y = 128;
+const CUSTOMER_HIT = { w: 32, h: 46 };    // generous, so catches feel kind
+const CUSTOMER_MARGIN = 28;       // keep this far from the stalls
+const CUSTOMER_GAP = 60;          // between waiting customers, so bubbles don't overlap (61 is the most that always fits)
+const CUSTOMER_MIN_MOVE = 70;     // a new customer keeps this far from a spot that was just vacated...
+const VACATED_TIME = 0.7;         // ...for this many seconds
+const CUSTOMER_PATIENCE = 10;     // seconds before a customer gives up and leaves
+const PATIENCE_WARNING = 3;       // the bubble flashes for the last few seconds
+const FED_UP_SPEED = 75;          // how fast they storm off through the crowd
+
+// Rain (people walk faster in it; the throwing doesn't change)
+const RAIN_PACE = 1.35;           // walking speed multiplier in a full shower
+const RAIN_GAP_MIN = 25, RAIN_GAP_MAX = 60;         // dry seconds between showers
+const RAIN_LENGTH_MIN = 10, RAIN_LENGTH_MAX = 20;
+const RAIN_FADE = 2;              // seconds to build up and to die away
+const RAIN_DROPS = 80, RAIN_SPLASHES = 26;
+const RAIN_SPEED = 620;
+
+// Rules
+const SLAP_LIMIT = 3;
+const SLAP_FREEZE = 0.35;
+const FINAL_SLAP_FREEZE = 0.9;
+const GAME_OVER_LOCK = 0.7;       // ignore taps this long so a stray one doesn't restart
+
+// Layout
+const STALL_W = 30;               // side stalls, which are the walls
+const BACK_WALL_Y = 78;
+const THROWER_X = W / 2, THROWER_Y = 494;
+const FISH_HOME = { x: THROWER_X, y: 440 };         // where a held fish is thrown from
+const TRAY = { y: 510, h: 48 };                     // the ice tray holding the salmon
+const SLOT_X = [82, 180, 278], SLOT_W = 98;         // one slot per salmon
+const SLOT_GRAB_PAD = 14;                           // extra thumb room above and below the tray
+
+const STEP = 1 / 60;              // fixed simulation step
+
+const C = {
+  ink: '#10131f', floor: '#2f4858', floorMark: '#294050', white: '#f4f1de', grey: '#8d99ae',
+  red: '#e63946', orange: '#f4a261', yellow: '#ffd23f', green: '#3bb273', blue: '#3a86c8',
+  water: '#1b6f8f', waterLight: '#4fb3bf', sky: '#f2a07b', hill: '#6d597a',
+  wood: '#8a5a3b', woodDark: '#5c3a28', ice: '#cfe8ef', fish: '#b8c4d6', fishBelly: '#f4f1de',
+  fishBack: '#5f7a99', pink: '#ff7aa2', purple: '#9d6bce',
+};
+// The salmon on offer, in slot order. Told apart by size, shape and name as well as color.
+const SALMON = [
+  { name: 'KING', size: 1.25, back: '#1f7a5c', body: '#8fd0a8', spots: true },
+  { name: 'COHO', size: 1, back: C.fishBack, body: C.fish },
+  { name: 'PINK', size: 0.85, back: '#d1457a', body: '#ffb3cb', hump: true },
+];
+const COHO = SALMON[1];
+const SHIRTS = [C.pink, C.purple, C.blue, C.green, C.orange, C.grey];
+const SKINS = ['#f6cfae', '#d9a072', '#a86b43', '#6f4429'];
+const HAIRS = ['#1f1a17', '#5c3a28', '#c98b3c', '#d8d8d8'];
+
+// ===========================================================================
+// SOUND HOOKS. Fill these in later; the game already calls them.
+// ===========================================================================
+const sound = {
+  throw() {},
+  flight() {},        // the fish is airborne: start a loop here...
+  flightEnd() {},     // ...and stop it here
+  slap() {},
+  catch() {},
+  gameOver() {},
+  wrongFish() {},
+  customerLeaves() {},
+  rain() {},          // a shower begins: start a loop here...
+  rainEnd() {},       // ...and stop it here
+};
+
+// ===========================================================================
+// PIXEL DRAWING. No canvas paths or fonts, because those get anti-aliased.
+// Every helper takes logical coordinates and fills whole art pixels.
+// ===========================================================================
+const AW = W / PIXEL, AH = H / PIXEL;
+const canvas = document.getElementById('game');
+canvas.width = AW; canvas.height = AH;
+const screen2d = canvas.getContext('2d');
+let g = screen2d;                 // current target; swapped while baking backgrounds
+
+const art = v => Math.round(v / PIXEL);
+
+function rect(x, y, w, h, color) {
+  g.fillStyle = color;
+  const x0 = art(x), y0 = art(y);
+  g.fillRect(x0, y0, Math.max(1, art(x + w) - x0), Math.max(1, art(y + h) - y0));
+}
+
+function line(x0, y0, x1, y1, thick, color) {
+  g.fillStyle = color;
+  let ax = art(x0), ay = art(y0);
+  const bx = art(x1), by = art(y1), t = Math.max(1, art(thick)), o = t >> 1;
+  const dx = Math.abs(bx - ax), dy = -Math.abs(by - ay);
+  const sx = ax < bx ? 1 : -1, sy = ay < by ? 1 : -1;
+  let err = dx + dy;
+  for (;;) {
+    g.fillRect(ax - o, ay - o, t, t);
+    if (ax === bx && ay === by) break;
+    const e2 = 2 * err;
+    if (e2 >= dy) { err += dy; ax += sx; }
+    if (e2 <= dx) { err += dx; ay += sy; }
+  }
+}
+
+function disc(x, y, r, color) {
+  g.fillStyle = color;
+  const cx = art(x), cy = art(y), ar = r / PIXEL, n = Math.floor(ar);
+  for (let j = -n; j <= n; j++) {
+    const half = Math.floor(Math.sqrt(Math.max(0, (ar + 0.3) ** 2 - j * j)));
+    g.fillRect(cx - half, cy + j, half * 2 + 1, 1);
+  }
+}
+
+function poly(points, color) {
+  g.fillStyle = color;
+  const p = points.map(([x, y]) => [x / PIXEL, y / PIXEL]);
+  const ys = p.map(q => q[1]);
+  for (let y = Math.floor(Math.min(...ys)); y <= Math.max(...ys); y++) {
+    const cy = y + 0.5, hits = [];
+    for (let i = 0; i < p.length; i++) {
+      const [ax, ay] = p[i], [bx, by] = p[(i + 1) % p.length];
+      if ((ay <= cy) !== (by <= cy)) hits.push(ax + (cy - ay) / (by - ay) * (bx - ax));
+    }
+    hits.sort((a, b) => a - b);
+    for (let i = 0; i + 1 < hits.length; i += 2) {
+      const l = Math.round(hits[i]), r = Math.round(hits[i + 1]);
+      if (r > l) g.fillRect(l, y, r - l, 1);
+    }
+  }
+}
+
+const FONT = {
+  A: '010/101/111/101/101', B: '110/101/110/101/110', C: '011/100/100/100/011',
+  D: '110/101/101/101/110', E: '111/100/110/100/111', F: '111/100/110/100/100',
+  G: '011/100/101/101/011', H: '101/101/111/101/101', I: '1/1/1/1/1',
+  J: '001/001/001/101/010', K: '101/101/110/101/101', L: '100/100/100/100/111',
+  M: '10001/11011/10101/10001/10001', N: '1001/1101/1011/1001/1001', O: '111/101/101/101/111',
+  P: '110/101/110/100/100', Q: '111/101/101/111/001', R: '110/101/110/101/101',
+  S: '011/100/010/001/110', T: '111/010/010/010/010', U: '101/101/101/101/111',
+  V: '101/101/101/101/010', W: '10001/10001/10101/11011/10001', X: '101/101/010/101/101',
+  Y: '101/101/010/010/010', Z: '111/001/010/100/111',
+  0: '111/101/101/101/111', 1: '01/11/01/01/01', 2: '111/001/111/100/111',
+  3: '111/001/011/001/111', 4: '101/101/111/001/001', 5: '111/100/111/001/111',
+  6: '111/100/111/101/111', 7: '111/001/001/010/010', 8: '111/101/111/101/111',
+  9: '111/101/111/001/111', '+': '000/010/111/010/000', '!': '1/1/1/0/1', ' ': '00/00/00/00/00',
+};
+for (const k in FONT) FONT[k] = FONT[k].split('/');
+
+// size is in art pixels per font dot; align is 'left', 'center' or 'right'
+function text(str, x, y, size, color, align = 'left', shadow = true) {
+  const glyphs = [...String(str)].map(ch => FONT[ch] || FONT[' ']);
+  const width = glyphs.reduce((n, gl) => n + (gl[0].length + 1) * size, -size);
+  let left = art(x);
+  if (align === 'center') left -= width >> 1;
+  if (align === 'right') left -= width;
+  const sh = Math.ceil(size / 2);
+  for (const [ox, oy, col] of shadow ? [[sh, sh, C.ink], [0, 0, color]] : [[0, 0, color]]) {
+    g.fillStyle = col;
+    let cx = left + ox;
+    for (const gl of glyphs) {
+      gl.forEach((row, j) => [...row].forEach((bit, i) => {
+        if (bit === '1') g.fillRect(cx + i * size, art(y) + oy + j * size, size, size);
+      }));
+      cx += (gl[0].length + 1) * size;
+    }
+  }
+}
+
+// ===========================================================================
+// ENTITY ART. One function per entity, so sprites can replace them one by one.
+// People are positioned by their feet.
+// ===========================================================================
+
+// angle: 0 points right, -PI/2 points up
+function drawFish(x, y, angle, kind = COHO, scale = 1) {
+  const s = scale * kind.size, c = Math.cos(angle), n = Math.sin(angle);
+  const at = (px, py) => [x + (px * c - py * n) * s, y + (px * n + py * c) * s];
+  const body = [], back = [];
+  for (let i = 0; i < 14; i++) {
+    const a = i / 14 * Math.PI * 2;
+    body.push(at(3 + Math.cos(a) * 14, Math.sin(a) * 5.5));
+  }
+  for (let i = 0; i <= 7; i++) {
+    const a = Math.PI + i / 7 * Math.PI;
+    back.push(at(3 + Math.cos(a) * 14, Math.sin(a) * 5.5));
+  }
+  poly([at(-8, 0), at(-18, -8), at(-18, 8)], kind.back);
+  if (kind.hump) poly([at(-6, -3), at(0, -11), at(5, -10), at(10, -3)], kind.back);
+  poly(body, kind.body);
+  poly(back, kind.back);
+  if (kind.spots) for (const px of [-6, 0, 6]) {
+    const [sx, sy] = at(px, -2.5);
+    rect(sx - 1, sy - 1, 2, 2, C.ink);
+  }
+  const eye = at(12, 0);
+  rect(eye[0] - 1, eye[1] - 1, 2 * s, 2 * s, C.ink);
+}
+
+// Shared stick figure. hands are [dx, dy] from the shoulder.
+function drawFigure(x, y, o) {
+  const s = o.s || 1, stride = (o.frame ? 1 : 6) * s, t = 3 * s;
+  const hip = y - 16 * s, shoulder = y - 31 * s, head = y - 40 * s;
+  const [lx, ly] = o.left || [-7, 13], [rx, ry] = o.right || [7, 13];
+  rect(x - 8 * s, y - 1, 16 * s, 3 * s, 'rgba(16,19,31,0.35)');
+  line(x, hip, x - stride, y, t, o.pants || C.ink);
+  line(x, hip, x + stride, y, t, o.pants || C.ink);
+  line(x, shoulder, x + lx * s, shoulder + ly * s, t, o.skin);
+  line(x, shoulder, x + rx * s, shoulder + ry * s, t, o.skin);
+  rect(x - 4 * s, shoulder - 2 * s, 8 * s, 18 * s, o.shirt);
+  disc(x, head, 6.5 * s, o.skin);
+  if (o.hair) rect(x - 6 * s, head - 7 * s, 12 * s, 4 * s, o.hair);
+  const look = (o.look || 0) * 2 * s;
+  rect(x - 3 * s + look, head - s, 2 * s, 2 * s, C.ink);
+  rect(x + 2 * s + look, head - s, 2 * s, 2 * s, C.ink);
+}
+
+function drawPasserby(p) {
+  const frame = Math.floor(p.walked / 11) % 2;
+  drawFigure(p.x, p.y, {
+    frame, look: p.dir, shirt: p.shirt, hair: p.hair, skin: p.slapped || p.fedUp ? C.red : p.skin, pants: p.pants,
+    left: p.slapped ? [-10, -8] : [frame ? -4 : -8, 12],
+    right: p.slapped ? [10, -8] : [frame ? 4 : 8, 12],
+  });
+}
+
+// served: the salmon they just caught, if any
+function drawCustomer(c, time, served) {
+  const up = served || Math.floor(time * 4) % 2;
+  drawFigure(c.x, CUSTOMER_Y, {
+    shirt: C.yellow, hair: c.hair, skin: c.skin, pants: C.woodDark,
+    left: up ? [-11, -14] : [-13, -7], right: up ? [11, -14] : [13, -7],
+  });
+  if (served) drawFish(c.x, CUSTOMER_Y - 50, 0, served);
+}
+
+// What the customer wants, with their patience running down underneath
+function drawOrder(c) {
+  const left = Math.max(0, c.patience / CUSTOMER_PATIENCE), late = c.patience < PATIENCE_WARNING;
+  const paper = late && Math.floor(c.patience * 5) % 2 ? C.yellow : C.white;
+  const x = c.x - 27, y = 28;
+  rect(x, y + 2, 54, 40, paper);
+  rect(x + 2, y, 50, 44, paper);
+  poly([[c.x - 5, y + 44], [c.x + 5, y + 44], [c.x, y + 52]], paper);
+  drawFish(c.x, y + 12, 0, c.wants, 0.9);
+  text(c.wants.name, c.x, y + 23, 1, C.ink, 'center', false);
+  rect(x + 5, y + 36, 44, 4, C.grey);
+  if (left > 0) rect(x + 5, y + 36, 44 * left, 4, late ? C.red : C.green);
+}
+
+// held: the salmon in hand, if any
+function drawThrower(aim, held) {
+  const reach = held ? [4, -18] : [8, 12];
+  drawFigure(THROWER_X, THROWER_Y, {
+    shirt: C.orange, skin: SKINS[1], pants: C.ink,
+    left: [-reach[0], reach[1]], right: reach,
+  });
+  rect(THROWER_X - 4, THROWER_Y - 26, 8, 14, C.white);        // apron
+  rect(THROWER_X - 7, THROWER_Y - 48, 14, 5, C.red);          // cap
+  if (held) drawFish(FISH_HOME.x, FISH_HOME.y, aim === null ? 0 : aim - Math.PI / 2, held);
+}
+
+// taken: the salmon the thumb has picked up, whose slot is empty
+function drawTray(taken) {
+  SALMON.forEach((kind, i) => {
+    if (kind !== taken) drawFish(SLOT_X[i], TRAY.y + 17, 0, kind, 1.3);
+    text(kind.name, SLOT_X[i], TRAY.y + 33, 1, C.ink, 'center', false);
+  });
+}
+
+function drawAimStub(aim) {
+  for (let i = 0; i < 4; i++) {
+    const d = AIM_STUB_START + AIM_STUB_LENGTH * i / 3;
+    rect(FISH_HOME.x + Math.sin(aim) * d - 2, FISH_HOME.y - Math.cos(aim) * d - 2, 4, 4, C.yellow);
+  }
+}
+
+function drawBoss(x, y, time) {
+  const s = 3.4, jab = Math.floor(time * 5) % 2 * 2;
+  drawFigure(x, y, { s, shirt: C.blue, skin: SKINS[0], pants: C.ink, left: [-9, 9], right: [22 + jab, -3] });
+  const head = y - 40 * s;
+  rect(x - 8 * s, y - 29 * s, 16 * s, 17 * s, C.white);                             // big apron
+  line(x + 6 * s, y - 31 * s, x + (22 + jab) * s, y - 34 * s, 3 * s, SKINS[0]);     // pointing arm
+  line(x + (22 + jab) * s, y - 34 * s, x + (27 + jab) * s, y - 34.5 * s, s, SKINS[0]);
+  rect(x - 7 * s, head - 9 * s, 14 * s, 5 * s, C.white);                            // hat
+  line(x - 4 * s, head - 4 * s, x - s, head - 2.4 * s, s, C.ink);                   // brows
+  line(x + 5 * s, head - 4 * s, x + 2 * s, head - 2.4 * s, s, C.ink);
+  rect(x - 4 * s, head + 2 * s, 9 * s, 2 * s, C.woodDark);                          // moustache
+}
+
+function drawDoor(x, y) {
+  rect(x - 34, y - 112, 68, 112, C.woodDark);
+  rect(x - 28, y - 106, 56, 106, C.waterLight);
+  rect(x - 28, y - 40, 56, 40, C.water);
+  poly([[x + 28, y - 106], [x + 44, y - 98], [x + 44, y + 10], [x + 28, y]], C.wood);
+  rect(x + 38, y - 50, 4, 5, C.yellow);
+}
+
+function drawFloor() {
+  rect(0, 0, W, H, C.floor);
+  for (let y = 150, odd = 0; y < H; y += 26, odd ^= 1)
+    for (let x = 34 + odd * 26; x < W; x += 52) rect(x, y, 14, 2, C.floorMark);
+  rect(STALL_W, TRAY.y, W - STALL_W * 2, TRAY.h, C.ice);
+  rect(STALL_W, TRAY.y + TRAY.h, W - STALL_W * 2, 6, C.wood);
+  for (const x of [131, 229]) rect(x - 2, TRAY.y, 4, TRAY.h, C.wood);
+}
+
+// The back wall: an open front with the bay behind it, and a counter along the bottom
+function drawBackWall() {
+  rect(0, 0, W, 50, C.sky);
+  poly([[0, 50], [0, 42], [70, 32], [130, 42], [210, 28], [290, 40], [W, 34], [W, 50]], C.hill);
+  rect(0, 48, W, 20, C.water);
+  for (let i = 0; i < 16; i++) rect((i * 67) % W, 51 + (i * 5) % 14, 12, 2, C.waterLight);
+  rect(0, BACK_WALL_Y - 12, W, 5, C.wood);
+  rect(0, BACK_WALL_Y - 7, W, 9, C.woodDark);
+  rect(0, 0, W, 28, C.ink);                                    // HUD strip
+}
+
+// side: -1 left, 1 right
+function drawStall(side, y, h, color) {
+  const x = side < 0 ? 0 : W - STALL_W, lip = side < 0 ? STALL_W - 6 : W - STALL_W;
+  rect(x, y, STALL_W, h, C.woodDark);
+  for (let i = 0; i * 12 < 36; i++) rect(x, y + i * 12, STALL_W, 12, i % 2 ? C.white : color);   // awning
+  rect(x, y + 36, STALL_W, h - 44, C.ice);
+  for (let fy = y + 46, i = 0; fy < y + h - 14; fy += 13, i++)
+    drawFish(x + STALL_W / 2 - side * 2, fy, i % 2 ? 0 : Math.PI, COHO, 0.62);
+  rect(lip, y + 36, 6, h - 36, C.wood);
+  rect(x, y + h - 8, STALL_W, 8, C.woodDark);
+}
+
+// Rain is worked out from the clock, so there are no drops to keep track of.
+// wet runs from 0 (dry) to 1 (full shower).
+const scatter = (i, salt) => { const v = Math.sin(i * 127.1 + salt * 311.7) * 43758.5453; return v - Math.floor(v); };
+
+function drawWetGround(wet, time) {
+  g.globalAlpha = wet * 0.8;
+  rect(0, 28, W, 20, '#76808f');                               // clouds over the bay
+  g.globalAlpha = wet * 0.22;
+  rect(0, 28, W, H - 28, C.ink);
+  g.globalAlpha = 1;
+  for (let i = 0; i < RAIN_SPLASHES * wet; i++) {
+    const t = time * 3 + scatter(i, 1), n = Math.floor(t), k = t - n;
+    const x = STALL_W + scatter(i, n + 2) * (W - STALL_W * 2), y = 90 + scatter(i, n + 9) * (H - 100);
+    if (k < 0.3) rect(x, y, 2, 2, C.waterLight);
+    else if (k < 0.6) { rect(x - 4, y - 2, 2, 2, C.waterLight); rect(x + 4, y - 2, 2, 2, C.waterLight); }
+  }
+}
+
+function drawRain(wet, time) {
+  const top = 28, span = H - top;
+  g.globalAlpha = 0.55;
+  for (let i = 0; i < RAIN_DROPS * wet; i++) {
+    const fall = time * RAIN_SPEED * (0.8 + scatter(i, 3) * 0.4) + scatter(i, 4) * span;
+    const y = top + fall % span, x = ((scatter(i, 5) * W - (fall % span) * 0.15) % W + W) % W;
+    line(x, y, x - 2, y + 12, 2, C.ice);
+  }
+  g.globalAlpha = 1;
+}
+
+function drawHud() {
+  text(score, 10, 6, 2, C.white);
+  for (let i = 0; i < SLAP_LIMIT; i++) {
+    const x = W - 20 - (SLAP_LIMIT - 1 - i) * 22, col = i < slaps ? C.red : '#3b4259';
+    line(x - 5, 9, x + 5, 19, 4, col);
+    line(x + 5, 9, x - 5, 19, 4, col);
+  }
+}
+
+function drawEffect(e) {
+  const k = e.t / e.life;
+  if (e.type === 'gone') {                                     // served customer blinks out
+    if (k < 0.5 || Math.floor(e.t * 16) % 2) drawCustomer(e.who, 0, e.kind);
+    text('+1', e.who.x, CUSTOMER_Y - 76 - k * 12, 2, C.yellow, 'center');
+  } else if (e.type === 'drop') {                              // spent fish flops to the floor
+    if (k < 0.6 || Math.floor(e.t * 16) % 2) drawFish(e.x, e.y + Math.min(1, k * 3) * e.fall, e.angle, e.kind);
+  } else if (e.type === 'nope') {
+    text('NOPE', e.x, CUSTOMER_Y + 24, 2, C.white, 'center');
+  } else if (e.type === 'slap') {
+    const star = [];
+    for (let i = 0; i < 16; i++) {
+      const a = i / 16 * Math.PI * 2, r = i % 2 ? 13 : 27;
+      star.push([e.x + Math.cos(a) * r, e.y + Math.sin(a) * r]);
+    }
+    poly(star, C.yellow);
+    drawFish(e.x, e.y, e.angle, e.kind);
+    text('SLAP!', Math.max(70, Math.min(W - 70, e.x)), e.textY, 3, C.white, 'center');
+  }
+}
+
+// Backgrounds never change, so draw them once
+function bake(fn) {
+  const c = document.createElement('canvas');
+  c.width = AW; c.height = AH;
+  g = c.getContext('2d'); fn(); g = screen2d;
+  return c;
+}
+const floorLayer = bake(() => { drawFloor(); drawBackWall(); });
+const stallLayer = bake(() => {                                // drawn over the crowd
+  const colors = [C.red, C.green, C.blue, C.orange];
+  const top = BACK_WALL_Y + 2, h = (H - top) / 4;
+  colors.forEach((col, i) => {
+    drawStall(-1, top + i * h, h, col);
+    drawStall(1, top + i * h, h, colors[(i + 2) % 4]);
+  });
+});
+
+// ===========================================================================
+// GAME STATE
+// ===========================================================================
+let mode, score, slaps, crowd, fish, effects;
+let customers, vacated, arriveIn; // who's waiting, spots just left as { x, left }, seconds to the next extra arrival
+let clock, spawnIn, reload, freeze, overTime, hasThrown;
+let blockedFor, clearFor;         // crowd relief: seconds without / with a clear shot
+let pace;                         // everyone's walking speed multiplier, raised by rain
+let rain;                         // { on, left, wet }: seconds left in this spell, and how heavy it is
+let drag = null;                  // { id, kind, x0, y0, x, y } while the thumb is down
+
+const rand = (a, b) => a + Math.random() * (b - a);
+const pick = list => list[Math.floor(Math.random() * list.length)];
+
+// A random row from the list, busier rows more often
+function pickRow(rows) {
+  const weight = y => ROW_WEIGHTS[ROWS.indexOf(y)];
+  let n = Math.random() * rows.reduce((sum, y) => sum + weight(y), 0);
+  return rows.find(y => (n -= weight(y)) < 0) ?? rows[rows.length - 1];
+}
+
+function newGame() {
+  if (rain && rain.on) sound.rainEnd();
+  rain = { on: false, left: rand(0, RAIN_GAP_MAX), wet: 0 };   // the first shower may come early
+  mode = 'play';
+  score = slaps = 0;
+  crowd = []; effects = []; fish = null; drag = null;
+  clock = spawnIn = reload = freeze = overTime = 0;
+  hasThrown = false;
+  pace = 1; blockedFor = clearFor = 0;
+  customers = []; vacated = []; arriveIn = 0;
+  updateCustomers(0);
+  for (let t = 0; t < CROWD_WARMUP; t += STEP) updateCrowd(STEP);
+}
+
+const maxOrders = () => ORDER_SCORES.filter(n => score >= n).length;
+
+// Adds a customer at a random free spot. If every spot is taken for the moment, does nothing.
+function addCustomer() {
+  const min = STALL_W + CUSTOMER_MARGIN, spots = [];
+  for (let x = min; x <= W - min; x++) {
+    if (customers.every(c => Math.abs(c.x - x) >= CUSTOMER_GAP) &&
+        vacated.every(v => Math.abs(v.x - x) >= CUSTOMER_MIN_MOVE)) spots.push(x);
+  }
+  if (!spots.length) return;
+  if (!customers.length) blockedFor = clearFor = 0;
+  customers.push({
+    x: pick(spots), skin: pick(SKINS), hair: pick(HAIRS), wants: pick(SALMON), patience: CUSTOMER_PATIENCE,
+  });
+  arriveIn = rand(EXTRA_ARRIVAL_MIN, EXTRA_ARRIVAL_MAX);
+}
+
+function removeCustomer(c) {
+  customers = customers.filter(other => other !== c);
+  vacated.push({ x: c.x, left: VACATED_TIME });
+}
+
+// Out of patience: they walk down into a row of the crowd, then off to one side
+function customerLeaves(c) {
+  crowd.push({
+    x: c.x, y: CUSTOMER_Y, row: pickRow(ROWS), dir: pick([-1, 1]), speed: FED_UP_SPEED, walked: 0,
+    slapped: false, fedUp: true, shirt: C.yellow, pants: C.woodDark, skin: c.skin, hair: c.hair,
+  });
+  removeCustomer(c);
+  sound.customerLeaves();
+}
+
+function updateCustomers(dt) {
+  if (hasThrown) for (const c of customers) c.patience -= dt;  // no clock while a new player reads the hint
+  if (!fish) customers.filter(c => c.patience <= 0).forEach(customerLeaves);   // never while a fish is on its way
+  for (const v of vacated) v.left -= dt;
+  vacated = vacated.filter(v => v.left > 0);
+  if (customers.length >= maxOrders()) return;
+  arriveIn -= dt;
+  if (!customers.length || arriveIn <= 0) addCustomer();       // someone is always waiting; extras trickle in
+}
+
+function updateRain(dt) {
+  rain.left -= dt;
+  if (rain.left <= 0) {
+    rain.on = !rain.on;
+    rain.left = rain.on ? rand(RAIN_LENGTH_MIN, RAIN_LENGTH_MAX) : rand(RAIN_GAP_MIN, RAIN_GAP_MAX);
+    if (rain.on) sound.rain(); else sound.rainEnd();
+  }
+  rain.wet = Math.max(0, Math.min(1, rain.wet + (rain.on ? dt : -dt) / RAIN_FADE));
+  pace = 1 + (RAIN_PACE - 1) * rain.wet;                       // eases in and out with the shower
+}
+
+function spawnPasserby() {
+  const dir = pick([-1, 1]), x = dir > 0 ? 0 : W;              // starts hidden behind a stall
+  const free = ROWS.filter(y => !crowd.some(p => p.row === y && Math.abs(p.x - x) < SPAWN_GAP));
+  if (!free.length) return;
+  const row = pickRow(free);
+  crowd.push({
+    x, y: row, row, dir, speed: rand(CROWD_SPEED_MIN, CROWD_SPEED_MAX), walked: 0, slapped: false,
+    shirt: pick(SHIRTS), skin: pick(SKINS), hair: pick(HAIRS),
+  });
+}
+
+// Would a throw at any waiting customer right now get past everyone?
+function shotIsClear() {
+  const up = FISH_HOME.y - (CUSTOMER_Y - CUSTOMER_HIT.h / 2);
+  const reach = PERSON_HIT.w / 2 + FISH_RADIUS + CLEAR_SLACK;
+  return customers.some(c => [-8, 0, 8].some(offset => {       // left, middle and right of each customer
+    const across = c.x + offset - FISH_HOME.x, len = Math.hypot(across, up);
+    const vx = across / len * FISH_SPEED, vy = up / len * FISH_SPEED;
+    return crowd.every(p => {
+      const walk = p.y < p.row ? 0 : p.dir * p.speed * pace;
+      const gap = t => FISH_HOME.x + vx * t - (p.x + walk * t);
+      const enter = gap((FISH_HOME.y - p.y - FISH_RADIUS) / vy);
+      const leave = gap((FISH_HOME.y - p.y + PERSON_HIT.h + FISH_RADIUS) / vy);
+      return enter * leave > 0 && Math.min(Math.abs(enter), Math.abs(leave)) > reach;
+    });
+  }));
+}
+
+function updateRelief(dt) {
+  if (shotIsClear()) clearFor += dt; else { clearFor = 0; blockedFor += dt; }
+  if (clearFor >= CLEAR_WINDOW) blockedFor = 0;
+}
+
+function updateCrowd(dt) {
+  if (blockedFor <= MAX_BLOCKED) spawnIn -= dt;
+  if (spawnIn <= 0) {
+    spawnPasserby();
+    spawnIn += SPAWN_INTERVAL * rand(1 - SPAWN_JITTER, 1 + SPAWN_JITTER);
+  }
+  for (const p of crowd) {
+    if (p.y < p.row) p.y = Math.min(p.row, p.y + p.speed * pace * dt);
+    else p.x += p.dir * p.speed * pace * dt;
+    p.walked += p.speed * pace * dt;
+  }
+  crowd = crowd.filter(p => p.x >= 0 && p.x <= W);
+}
+
+// Aim angle in radians from straight up (positive = right), or null if not aiming
+function aimAngle() {
+  if (!drag) return null;
+  const sign = AIM_PULL_BACK ? -1 : 1;
+  const dx = (drag.x - drag.x0) * sign, up = -(drag.y - drag.y0) * sign;
+  if (Math.hypot(dx, up) < MIN_DRAG || up <= 0) return null;
+  const max = MAX_AIM_ANGLE * Math.PI / 180;
+  return Math.max(-max, Math.min(max, Math.atan2(dx, up)));
+}
+
+const fishReady = () => mode === 'play' && !fish && reload <= 0 && freeze <= 0;
+
+function throwFish(aim, kind) {
+  fish = {
+    kind,
+    x: FISH_HOME.x, y: FISH_HOME.y, vx: Math.sin(aim) * FISH_SPEED, vy: -Math.cos(aim) * FISH_SPEED,
+    angle: aim - Math.PI / 2, spin: aim < 0 ? -FISH_SPIN : FISH_SPIN, bounces: 0,
+  };
+  hasThrown = true;
+  sound.throw();
+  sound.flight();
+}
+
+// Does the fish touch a box standing on (x, footY)?
+function touches(x, footY, box) {
+  const nx = Math.max(x - box.w / 2, Math.min(fish.x, x + box.w / 2));
+  const ny = Math.max(footY - box.h, Math.min(fish.y, footY));
+  return Math.hypot(fish.x - nx, fish.y - ny) < FISH_RADIUS;
+}
+
+function endFlight() {
+  fish = null;
+  reload = RELOAD_TIME;
+  sound.flightEnd();
+}
+
+function dropFish(fall) {
+  effects.push({ type: 'drop', kind: fish.kind, x: fish.x, y: fish.y, angle: fish.angle, fall, t: 0, life: 0.6 });
+}
+
+function updateFish(dt) {
+  fish.angle += fish.spin * dt;
+  const n = Math.ceil(FISH_SPEED * dt / 5);                    // small sub-steps: no tunnelling
+  for (let i = 0; i < n; i++) {
+    fish.x += fish.vx * dt / n;
+    fish.y += fish.vy * dt / n;
+
+    const customer = customers.find(c => touches(c.x, CUSTOMER_Y, CUSTOMER_HIT));
+    if (customer) {
+      if (fish.kind !== customer.wants) {                      // they refuse it, and keep waiting
+        effects.push({ type: 'nope', x: customer.x, t: 0, life: 0.7 });
+        dropFish(16);
+        endFlight();
+        sound.wrongFish();
+        return;
+      }
+      score++;
+      effects.push({ type: 'gone', who: customer, kind: fish.kind, t: 0, life: 0.7 });
+      removeCustomer(customer);
+      endFlight();
+      sound.catch();
+      return;
+    }
+
+    const victim = crowd.find(p => touches(p.x, p.y, PERSON_HIT));
+    if (victim) {
+      slaps++;
+      victim.slapped = true;
+      freeze = slaps >= SLAP_LIMIT ? FINAL_SLAP_FREEZE : SLAP_FREEZE;
+      effects.push({ type: 'slap', kind: fish.kind, x: fish.x, y: fish.y, angle: fish.angle, textY: victim.y - 86, t: 0, life: 0.05 });
+      dropFish(Math.max(0, victim.y - fish.y));
+      endFlight();
+      sound.slap();
+      return;
+    }
+
+    const left = STALL_W + FISH_RADIUS, right = W - left;
+    if ((fish.x < left && fish.vx < 0) || (fish.x > right && fish.vx > 0)) {
+      if (fish.bounces >= MAX_BOUNCES) { dropFish(14); endFlight(); return; }
+      fish.bounces++;
+      fish.vx *= -1;
+      fish.spin *= -1;
+    }
+    if (fish.y < BACK_WALL_Y + FISH_RADIUS) { dropFish(16); endFlight(); return; }
+  }
+}
+
+function update(dt) {
+  clock += dt;
+  if (mode === 'over') { overTime += dt; return; }
+  if (freeze > 0) {
+    freeze -= dt;
+    if (freeze <= 0 && slaps >= SLAP_LIMIT) {
+      mode = 'over';
+      drag = null;
+      sound.gameOver();
+    }
+    return;
+  }
+  reload -= dt;
+  updateRain(dt);
+  updateRelief(dt);
+  updateCrowd(dt);
+  if (fish) updateFish(dt);
+  updateCustomers(dt);
+  for (const e of effects) e.t += dt;
+  effects = effects.filter(e => e.t < e.life);
+}
+
+// ===========================================================================
+// RENDER
+// ===========================================================================
+function renderPlay() {
+  g.drawImage(floorLayer, 0, 0);
+  if (rain.wet > 0) drawWetGround(rain.wet, clock);
+  customers.forEach(c => drawCustomer(c, clock, null));
+  [...crowd].sort((a, b) => a.y - b.y).forEach(drawPasserby);
+  g.drawImage(stallLayer, 0, 0);
+
+  const held = drag && fishReady() ? drag.kind : null;
+  const aim = held ? aimAngle() : null;
+  drawTray(drag && drag.kind);
+  drawThrower(aim, held);
+  if (rain.wet > 0) drawRain(rain.wet, clock);
+  if (aim !== null) drawAimStub(aim);
+  customers.forEach(drawOrder);
+  effects.forEach(drawEffect);
+  if (fish) drawFish(fish.x, fish.y, fish.angle, fish.kind);
+  drawHud();
+
+  if (!hasThrown && !drag) {
+    const slide = (clock % 1.4) / 1.4 * 44 * (AIM_PULL_BACK ? 1 : -1);
+    disc(SLOT_X[SALMON.indexOf(customers[0].wants)], TRAY.y + 34 + slide, 7, C.yellow);
+    text(AIM_PULL_BACK ? 'GRAB THEIR FISH AND PULL BACK' : 'GRAB THEIR FISH AND DRAG', W / 2, 612, 1, C.white, 'center');
+  }
+}
+
+function renderOver() {
+  const floorY = 440, doorX = 286;
+  rect(0, 0, W, H, C.ink);
+  rect(0, 210, W, floorY - 210, '#26304a');
+  rect(0, floorY, W, 60, C.floor);
+  drawDoor(doorX, floorY);
+  const x = 176 + overTime * 40;                               // the thrower trudges out
+  if (x < doorX) {
+    const frame = Math.floor(overTime * 4) % 2;
+    drawFigure(x, floorY + 14, { frame, look: 1, shirt: C.orange, skin: SKINS[1], left: [-3, 14], right: [3, 14] });
+    rect(x - 7, floorY - 34, 14, 5, C.red);
+  }
+  drawBoss(84, floorY + 24, overTime);
+  text('GAME OVER', W / 2, 60, 4, C.red, 'center');
+  text('SCORE ' + score, W / 2, 130, 3, C.white, 'center');
+  if (overTime > GAME_OVER_LOCK && Math.floor(overTime * 2) % 2)
+    text('TAP TO RESTART', W / 2, 540, 2, C.yellow, 'center');
+}
+
+function render() {
+  const shake = freeze > 0 ? (Math.floor(freeze * 40) % 2 ? 2 : -2) : 0;
+  canvas.style.transform = shake ? `translateX(${shake}px)` : '';
+  if (mode === 'over') renderOver(); else renderPlay();
+}
+
+// ===========================================================================
+// INPUT. Listens on the whole window so a drag may leave the canvas.
+// ===========================================================================
+function toWorld(e) {
+  const r = canvas.getBoundingClientRect();
+  return { x: (e.clientX - r.left) * W / r.width, y: (e.clientY - r.top) * H / r.height };
+}
+
+addEventListener('pointerdown', e => {
+  if (e.button !== 0) return;
+  if (mode === 'over') {
+    if (overTime > GAME_OVER_LOCK) newGame();
+    return;
+  }
+  if (drag) return;                                            // one thumb only
+  const p = toWorld(e);
+  if (p.y < TRAY.y - SLOT_GRAB_PAD || p.y > TRAY.y + TRAY.h + SLOT_GRAB_PAD) return;
+  const slot = SLOT_X.findIndex(x => Math.abs(p.x - x) <= SLOT_W / 2);
+  if (slot < 0) return;
+  drag = { id: e.pointerId, kind: SALMON[slot], x0: p.x, y0: p.y, x: p.x, y: p.y };
+});
+addEventListener('pointermove', e => {
+  if (drag && e.pointerId === drag.id) Object.assign(drag, toWorld(e));
+});
+addEventListener('pointerup', e => {
+  if (!drag || e.pointerId !== drag.id) return;
+  Object.assign(drag, toWorld(e));
+  const aim = aimAngle(), kind = drag.kind;
+  drag = null;
+  if (aim !== null && fishReady()) throwFish(aim, kind);
+});
+addEventListener('pointercancel', e => { if (drag && e.pointerId === drag.id) drag = null; });
+addEventListener('blur', () => { drag = null; });
+
+// Block scroll, pull-to-refresh, pinch zoom, double-tap zoom and long-press menus
+for (const type of ['touchstart', 'touchmove', 'touchend', 'gesturestart', 'gesturechange', 'dblclick', 'contextmenu'])
+  document.addEventListener(type, e => e.preventDefault(), { passive: false });
+
+// ===========================================================================
+// SCALING AND MAIN LOOP
+// ===========================================================================
+function fit() {
+  const dpr = devicePixelRatio || 1;
+  let k = Math.min(innerWidth / AW, innerHeight / AH) * dpr;   // device pixels per art pixel
+  if (k >= 1 && k < 4) k = Math.floor(k);                      // uneven pixels show at small scales
+  canvas.style.width = AW * k / dpr + 'px';
+  canvas.style.height = AH * k / dpr + 'px';
+}
+addEventListener('resize', fit);
+
+let last = 0, pending = 0;
+function loop(now) {
+  pending += Math.min(0.1, (now - last) / 1000);               // a hidden tab doesn't fast-forward
+  last = now;
+  while (pending >= STEP) { update(STEP); pending -= STEP; }
+  render();
+  requestAnimationFrame(loop);
+}
+
+fit();
+newGame();
+requestAnimationFrame(now => { last = now; loop(now); });
+</script>
+</body>
+</html>
