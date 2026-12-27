@@ -24,7 +24,7 @@
 'use strict';
 
 // Shown on the start and game over screens. Raise the last number for each version put online.
-const VERSION = '0.1.7';
+const VERSION = '0.1.8';
 
 // ===========================================================================
 // TUNING. Distances are logical pixels (the world is W x H), times are seconds.
@@ -41,8 +41,12 @@ const RELOAD_TIME = 0.2;          // pause before the next fish is in hand
 let AIM_PULL_BACK = true;       // true: drag away from the target (slingshot). false: drag toward it
 const MIN_DRAG = 14;              // shorter drags cancel the throw
 let PULL_POWER = true;          // true: a longer pull throws farther. false: every throw goes the full distance
-const FULL_PULL = 80;             // a drag this long throws all the way to the back row
-const MIN_REACH = 60, MAX_REACH = 360;              // how far up the market the shortest and longest pulls land
+let FULL_PULL = 110;            // a drag this long throws all the way to the back; longer makes the ring move slower
+const LEAST_FULL_PULL = 70;       // it shrinks as far as this if the thumb starts low, with less room below it
+const MAX_REACH = 360;            // how far up the market a full pull lands
+let STEADY_AIM = true;          // smooth out small thumb shakes, and the slip as it lifts off
+const STEADY_SLOW = 0.1, STEADY_FAST = 0.015;       // seconds for the ring to catch up with small and with big moves
+const STEADY_GAP = 15;            // a thumb this far ahead of the ring counts as a big move
 const OVERTHROW = 120;            // a fish with more than this still to go sails over a customer's head
 const MAX_AIM_ANGLE = 80;         // degrees either side of straight up
 const AIM_STUB_START = 28, AIM_STUB_MIN = 12, AIM_STUB_MAX = 56;   // the stub grows with the pull
@@ -118,6 +122,7 @@ const MUTE_BUTTON = { x: W / 2, w: 76, h: 34 };      // in the strip at the top;
 // Anything out of range is ignored. Any that differ from the defaults are listed under the version number.
 //   bounces=0 to 5        (normally 1) times a fish can bounce off the side stalls
 //   power=0               every throw goes the full distance, however short the pull
+//   aim=quick             the old aiming: the ring moves faster and shows every shake
 //   drag=toward           drag toward the target instead of pulling back
 //   orders=5,10           scores at which the 2nd and 3rd order can appear
 //   patience=2 to 60      seconds before a customer gives up
@@ -126,7 +131,7 @@ const MUTE_BUTTON = { x: W / 2, w: 76, h: 34 };      // in the strip at the top;
 // ===========================================================================
 let SOUND_INFO = false;
 const settings = () => [
-  `BOUNCES ${MAX_BOUNCES}`, `POWER ${+PULL_POWER}`, `DRAG ${AIM_PULL_BACK ? 'BACK' : 'TOWARD'}`,
+  `BOUNCES ${MAX_BOUNCES}`, `POWER ${+PULL_POWER}`, `AIM ${STEADY_AIM ? 'STEADY' : 'QUICK'}`, `DRAG ${AIM_PULL_BACK ? 'BACK' : 'TOWARD'}`,
   `ORDERS ${ORDER_SCORES.slice(1).join('-')}`, `PATIENCE ${CUSTOMER_PATIENCE}`, `SNOWPACE ${SNOW_PACE}`,
 ];
 const defaultSettings = settings();
@@ -140,6 +145,7 @@ const defaultSettings = settings();
   const number = /^\d+(\.\d+)?$/, within = (v, min, max) => +v >= min && +v <= max;
   option('bounces', /^[0-5]$/, v => { MAX_BOUNCES = +v; });
   option('power', /^[01]$/, v => { PULL_POWER = v === '1'; });
+  option('aim', /^(steady|quick)$/, v => { if (v === 'quick') { STEADY_AIM = false; FULL_PULL = 80; } });
   option('drag', /^(toward|back)$/, v => { AIM_PULL_BACK = v === 'back'; });
   option('orders', /^\d+,\d+$/, v => { ORDER_SCORES = [0, ...v.split(',').map(Number)]; });
   option('patience', number, v => within(v, 2, 60) && (CUSTOMER_PATIENCE = +v));
@@ -597,7 +603,7 @@ function drawTray(taken) {
 
 // A few dots for the direction, and a marker on the floor where the fish will land
 function drawAim(aim, reach) {
-  const power = PULL_POWER ? (reach - MIN_REACH) / (MAX_REACH - MIN_REACH) : 0.6;
+  const power = PULL_POWER ? reach / MAX_REACH : 0.6;
   const length = AIM_STUB_MIN + (AIM_STUB_MAX - AIM_STUB_MIN) * power;
   for (let i = 0; i < 4; i++) {
     const d = AIM_STUB_START + length * i / 3;
@@ -822,7 +828,7 @@ let clock, spawnIn, reload, freeze, overTime, hasThrown;
 let blockedFor, clearFor;         // crowd relief: seconds without / with a clear shot
 let pace;                         // everyone's walking speed multiplier, set by the weather
 let weather;                      // { kind, on, left, wet }: 'rain' or 'snow', seconds left in this spell, how heavy it is
-let drag = null;                  // { id, kind, x0, y0, x, y } while the thumb is down
+let drag = null;                  // { id, kind, x0, y0, x, y, aimX, aimY, full } while the thumb is down
 
 const rand = (a, b) => a + Math.random() * (b - a);
 const pick = list => list[Math.floor(Math.random() * list.length)];
@@ -961,11 +967,19 @@ function updateCrowd(dt) {
   crowd = crowd.filter(p => p.x >= 0 && p.x <= W);
 }
 
+// The aim follows the thumb gently for small moves and closely for big ones
+function steadyAim(dt) {
+  const dx = drag.x - drag.aimX, dy = drag.y - drag.aimY, big = Math.min(1, Math.hypot(dx, dy) / STEADY_GAP);
+  const follow = STEADY_AIM ? 1 - Math.exp(-dt / (STEADY_SLOW + (STEADY_FAST - STEADY_SLOW) * big)) : 1;
+  drag.aimX += dx * follow;
+  drag.aimY += dy * follow;
+}
+
 // Aim angle in radians from straight up (positive = right), or null if not aiming
 function aimAngle() {
   if (!drag) return null;
   const sign = AIM_PULL_BACK ? -1 : 1;
-  const dx = (drag.x - drag.x0) * sign, up = -(drag.y - drag.y0) * sign;
+  const dx = (drag.aimX - drag.x0) * sign, up = -(drag.aimY - drag.y0) * sign;
   if (Math.hypot(dx, up) < MIN_DRAG || up <= 0) return null;
   const max = MAX_AIM_ANGLE * Math.PI / 180;
   return Math.max(-max, Math.min(max, Math.atan2(dx, up)));
@@ -976,9 +990,8 @@ const fishReady = () => mode === 'play' && !fish && reload <= 0 && freeze <= 0;
 // How far up the market the current drag would throw. Measured straight up, so a bounce doesn't use it up.
 function throwReach() {
   if (!PULL_POWER) return MAX_REACH;
-  const pull = Math.hypot(drag.x - drag.x0, drag.y - drag.y0);
-  const power = Math.max(0, Math.min(1, (pull - MIN_DRAG) / (FULL_PULL - MIN_DRAG)));
-  return MIN_REACH + (MAX_REACH - MIN_REACH) * power;
+  const pull = Math.hypot(drag.aimX - drag.x0, drag.aimY - drag.y0);
+  return MAX_REACH * Math.min(1, pull / drag.full);
 }
 
 // Where a throw would come down if nobody is in the way, bounces included
@@ -1078,6 +1091,7 @@ function updateFish(dt) {
 
 function update(dt) {
   clock += dt;
+  if (drag) steadyAim(dt);
   if (mode === 'over') { overTime += dt; return; }
   if (freeze > 0) {
     freeze -= dt;
@@ -1172,7 +1186,11 @@ addEventListener('pointerdown', e => {
   if (p.y < TRAY.y - SLOT_GRAB_PAD || p.y > TRAY.y + TRAY.h + SLOT_GRAB_PAD) return;
   const slot = SLOT_X.findIndex(x => Math.abs(p.x - x) <= SLOT_W / 2);
   if (slot < 0) return;
-  drag = { id: e.pointerId, kind: SALMON[slot], x0: p.x, y0: p.y, x: p.x, y: p.y };
+  const room = toWorld({ clientX: 0, clientY: innerHeight }).y - p.y - 8;
+  drag = {
+    id: e.pointerId, kind: SALMON[slot], x0: p.x, y0: p.y, x: p.x, y: p.y, aimX: p.x, aimY: p.y,
+    full: AIM_PULL_BACK ? Math.min(FULL_PULL, Math.max(LEAST_FULL_PULL, room)) : FULL_PULL,
+  };
 });
 addEventListener('pointermove', e => {
   if (drag && e.pointerId === drag.id) Object.assign(drag, toWorld(e));
@@ -1185,7 +1203,10 @@ addEventListener('pointerup', e => {
     return;
   }
   if (!drag || e.pointerId !== drag.id) return;
-  Object.assign(drag, toWorld(e));
+  Object.assign(drag, toWorld(e));                             // throw to where the ring is, not where the thumb slipped...
+  if (!STEADY_AIM || Math.hypot(drag.x - drag.aimX, drag.y - drag.aimY) > STEADY_GAP) {
+    drag.aimX = drag.x; drag.aimY = drag.y;                    // ...unless it was a quick flick the ring hasn't caught up with
+  }
   const aim = aimAngle(), kind = drag.kind, reach = throwReach();
   drag = null;
   if (aim !== null && fishReady()) throwFish(aim, kind, reach);
