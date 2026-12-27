@@ -24,7 +24,7 @@
 'use strict';
 
 // Shown on the start and game over screens. Raise the last number for each version put online.
-const VERSION = '0.1.5';
+const VERSION = '0.1.6';
 
 // ===========================================================================
 // TUNING. Distances are logical pixels (the world is W x H), times are seconds.
@@ -43,7 +43,7 @@ const MIN_DRAG = 14;              // shorter drags cancel the throw
 let PULL_POWER = true;          // true: a longer pull throws farther. false: every throw goes the full distance
 const FULL_PULL = 80;             // a drag this long throws all the way to the back row
 const MIN_REACH = 60, MAX_REACH = 360;              // how far up the market the shortest and longest pulls land
-const OVERTHROW = 60;             // a fish with more than this still to go sails over a customer's head
+const OVERTHROW = 120;            // a fish with more than this still to go sails over a customer's head
 const MAX_AIM_ANGLE = 80;         // degrees either side of straight up
 const AIM_STUB_START = 28, AIM_STUB_MIN = 12, AIM_STUB_MAX = 56;   // the stub grows with the pull
 
@@ -590,14 +590,25 @@ function drawTray(taken) {
   });
 }
 
-// White at first, then yellow once the throw is long enough to reach the back row
-function drawAimStub(aim, reach) {
+// A few dots for the direction, and a marker on the floor where the fish will land
+function drawAim(aim, reach) {
   const power = PULL_POWER ? (reach - MIN_REACH) / (MAX_REACH - MIN_REACH) : 0.6;
   const length = AIM_STUB_MIN + (AIM_STUB_MAX - AIM_STUB_MIN) * power;
-  const reaches = FISH_HOME.y - reach < CUSTOMER_Y + FISH_RADIUS;
   for (let i = 0; i < 4; i++) {
     const d = AIM_STUB_START + length * i / 3;
-    rect(FISH_HOME.x + Math.sin(aim) * d - 2, FISH_HOME.y - Math.cos(aim) * d - 2, 4, 4, reaches ? C.yellow : C.white);
+    rect(FISH_HOME.x + Math.sin(aim) * d - 2, FISH_HOME.y - Math.cos(aim) * d - 2, 4, 4, C.yellow);
+  }
+  if (PULL_POWER) drawLandingMarker(landingSpot(aim, reach));
+}
+
+// A flattened target ring, outlined so it shows up on people, floor and snow alike
+function drawLandingMarker({ x, y }) {
+  for (const [grow, color] of [[2, C.ink], [0, C.yellow]]) {
+    const bar = (dx, dy, w, h) => rect(x + dx - grow, y + dy - grow, w + grow * 2, h + grow * 2, color);
+    bar(-8, -8, 16, 2); bar(-8, 6, 16, 2);
+    bar(-12, -6, 4, 2); bar(8, -6, 4, 2); bar(-12, 4, 4, 2); bar(8, 4, 4, 2);
+    bar(-14, -4, 2, 8); bar(12, -4, 2, 8);
+    bar(-2, -2, 4, 4);
   }
 }
 
@@ -965,6 +976,19 @@ function throwReach() {
   return MIN_REACH + (MAX_REACH - MIN_REACH) * power;
 }
 
+// Where a throw would come down if nobody is in the way, bounces included
+function landingSpot(aim, reach) {
+  const left = STALL_W + FISH_RADIUS, right = W - left, endY = Math.max(FISH_HOME.y - reach, BACK_WALL_Y + FISH_RADIUS);
+  let { x, y } = FISH_HOME, slope = Math.tan(aim);             // slope: pixels across for each pixel up
+  for (let bounces = 0; ; bounces++) {
+    const wall = slope > 0 ? right : left, toWall = slope ? (wall - x) / slope : Infinity;
+    if (y - toWall <= endY) return { x: x + slope * (y - endY), y: endY };
+    x = wall; y -= toWall;
+    if (bounces >= MAX_BOUNCES) return { x, y };
+    slope = -slope;
+  }
+}
+
 function throwFish(aim, kind, reach = MAX_REACH) {
   fish = {
     kind, landY: FISH_HOME.y - reach, tooFar: null,
@@ -1084,7 +1108,7 @@ function renderPlay() {
   drawTray(drag && drag.kind);
   drawThrower(aim, held);
   if (wet > 0) { if (snowing) drawSnow(wet, clock); else drawRain(wet, clock); }
-  if (aim !== null) drawAimStub(aim, throwReach());
+  if (aim !== null) drawAim(aim, throwReach());
   if (freeze <= 0) crowd.filter(isStanding).forEach(drawGrumble);
   customers.forEach(drawOrder);
   effects.forEach(drawEffect);
