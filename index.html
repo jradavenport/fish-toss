@@ -24,7 +24,7 @@
 'use strict';
 
 // Shown on the start and game over screens. Raise the last number for each version put online.
-const VERSION = '0.1.6';
+const VERSION = '0.1.7';
 
 // ===========================================================================
 // TUNING. Distances are logical pixels (the world is W x H), times are seconds.
@@ -115,7 +115,7 @@ const MUTE_BUTTON = { x: W / 2, w: 76, h: 34 };      // in the strip at the top;
 // ===========================================================================
 // PLAYTEST OPTIONS. Add these to the page address to try a variant for that visit only, such as
 //   ?bounces=0            or several at once:   ?bounces=2&patience=6
-// Anything out of range is ignored. The settings in use are listed under the version number.
+// Anything out of range is ignored. Any that differ from the defaults are listed under the version number.
 //   bounces=0 to 5        (normally 1) times a fish can bounce off the side stalls
 //   power=0               every throw goes the full distance, however short the pull
 //   drag=toward           drag toward the target instead of pulling back
@@ -125,6 +125,11 @@ const MUTE_BUTTON = { x: W / 2, w: 76, h: 34 };      // in the strip at the top;
 //   soundinfo=1           show how the sound is keeping up, to track down lag
 // ===========================================================================
 let SOUND_INFO = false;
+const settings = () => [
+  `BOUNCES ${MAX_BOUNCES}`, `POWER ${+PULL_POWER}`, `DRAG ${AIM_PULL_BACK ? 'BACK' : 'TOWARD'}`,
+  `ORDERS ${ORDER_SCORES.slice(1).join('-')}`, `PATIENCE ${CUSTOMER_PATIENCE}`, `SNOWPACE ${SNOW_PACE}`,
+];
+const defaultSettings = settings();
 {
   const params = new URLSearchParams(globalThis.location?.search || '');
   const option = (name, pattern, apply) => {
@@ -1135,12 +1140,11 @@ function renderOver() {
     text('TAP TO RESTART', W / 2, 540, 2, C.yellow, 'center');
 }
 
-// Small print: the version and the settings in use, so a screenshot says what was being played
+// Small print: the version, and any settings changed from their defaults, three to a line
 function drawVersion() {
-  [`V${VERSION}  BOUNCES ${MAX_BOUNCES}  POWER ${+PULL_POWER}`,
-    `DRAG ${AIM_PULL_BACK ? 'BACK' : 'TOWARD'}  ORDERS ${ORDER_SCORES.slice(1).join('-')}`,
-    SOUND_INFO ? soundInfo() : `PATIENCE ${CUSTOMER_PATIENCE}  SNOWPACE ${SNOW_PACE}`,
-  ].forEach((line, i) => text(line, W / 2, 602 + i * 12, 1, C.grey, 'center'));
+  const changed = settings().filter((setting, i) => setting !== defaultSettings[i]), lines = [`V${VERSION}` + (SOUND_INFO ? '  ' + soundInfo() : '')];
+  for (let i = 0; i < changed.length; i += 3) lines.push(changed.slice(i, i + 3).join('  '));
+  lines.forEach((line, i) => text(line, W / 2, 602 + i * 12, 1, C.grey, 'center'));
 }
 
 function render() {
