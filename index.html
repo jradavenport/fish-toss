@@ -24,7 +24,7 @@
 'use strict';
 
 // Shown on the start and game over screens. Raise the last number for each version put online.
-const VERSION = '0.1.11';
+const VERSION = '0.1.12';
 
 // ===========================================================================
 // TUNING. Distances are logical pixels (the world is W x H), times are seconds.
@@ -41,7 +41,7 @@ const RELOAD_TIME = 0.2;          // pause before the next fish is in hand
 let AIM_STYLE = 'both';         // 'toward': drag up toward the target. 'back': pull down, away from it (slingshot). 'both': either
 const MIN_DRAG = 14;              // shorter drags cancel the throw
 let PULL_POWER = true;          // true: a longer drag throws farther. false: every throw goes the full distance
-let FULL_PUSH = 140;            // a drag this long throws all the way to the back; longer makes the ring move slower
+let FULL_PUSH = 90;             // a drag this long throws all the way to the back; longer makes the ring move slower
 let FULL_PULL = 110;            // the same for pulling back, where there's less room for the thumb
 const LEAST_FULL_PULL = 70;       // it shrinks as far as this if the thumb starts low, with less room below it
 const MAX_REACH = 360;            // how far up the market a full pull lands
@@ -835,7 +835,8 @@ let clock, spawnIn, reload, freeze, overTime, hasThrown;
 let blockedFor, clearFor;         // crowd relief: seconds without / with a clear shot
 let pace;                         // everyone's walking speed multiplier, set by the weather
 let weather;                      // { kind, on, left, wet }: 'rain' or 'snow', seconds left in this spell, how heavy it is
-let drag = null;                  // { id, kind, x0, y0, x, y, aimX, aimY, fullPull } while the thumb is down
+let queued = null;                // the salmon tapped to throw next, waiting in the thrower's hands
+let drag = null;                  // { id, kind, fromTray, x0, y0, x, y, aimX, aimY, fullPull } while the thumb is down
 
 const rand = (a, b) => a + Math.random() * (b - a);
 const pick = list => list[Math.floor(Math.random() * list.length)];
@@ -852,7 +853,7 @@ function newGame() {
   weather = { kind: 'rain', on: false, left: rand(0, WEATHER_GAP_MAX), wet: 0 };   // the first spell may come early
   mode = 'play';
   score = slaps = earned = 0;                                  // earned: catches so far toward losing a slap
-  crowd = []; effects = []; fish = null; drag = null;
+  crowd = []; effects = []; fish = null; drag = null; queued = null;
   clock = spawnIn = reload = freeze = overTime = 0;
   hasThrown = false;
   pace = 1; blockedFor = clearFor = 0;
@@ -1137,9 +1138,9 @@ function renderPlay() {
   [...customers, ...crowd].sort((a, b) => a.y - b.y).forEach(p => p.wants ? drawCustomer(p, clock, null) : drawPasserby(p));
   g.drawImage(sprites.stalls || stallLayer, 0, 0);
 
-  const held = drag && fishReady() ? drag.kind : null;
-  const aim = held ? aimAngle() : null;
-  drawTray(drag && drag.kind);
+  const held = drag && fishReady() ? drag.kind : queued;
+  const aim = drag && fishReady() ? aimAngle() : null;
+  drawTray(drag ? drag.kind : queued);
   drawThrower(aim, held);
   if (wet > 0) { if (snowing) drawSnow(wet, clock); else drawRain(wet, clock); }
   if (aim !== null) drawAim(aim, throwReach());
@@ -1154,9 +1155,10 @@ function renderPlay() {
   } else if (!hasThrown && !drag) {
     const back = AIM_STYLE === 'back' || (AIM_STYLE === 'both' && clock % 2.8 >= 1.4);   // both: show each in turn
     const slide = (clock % 1.4) / 1.4 * 44 * (back ? 1 : -1);
-    disc(SLOT_X[SALMON.indexOf(customers[0].wants)], TRAY.y + 34 + slide, 7, C.yellow);
+    if (queued) disc(W / 2 + 70, FISH_HOME.y + slide, 7, C.yellow);    // on open floor: a drag from the tray would grab that fish
+    else disc(SLOT_X[SALMON.indexOf(customers[0].wants)], TRAY.y + 34 + slide, 7, C.yellow);
     const how = { both: 'DRAG THEIR FISH FORWARD OR BACK', toward: 'DRAG THEIR FISH TOWARD THEM', back: 'GRAB THEIR FISH AND PULL BACK' };
-    text(how[AIM_STYLE], W / 2, 612, 1, C.white, 'center');
+    text(queued ? 'NOW DRAG ANYWHERE TO THROW' : how[AIM_STYLE], W / 2, 612, 1, C.white, 'center');
   }
 }
 
@@ -1200,12 +1202,13 @@ addEventListener('pointerdown', e => {
   if (p.y < MUTE_BUTTON.h && Math.abs(p.x - MUTE_BUTTON.x) < MUTE_BUTTON.w / 2) { tap = null; toggleMute(); return; }
   tap = mode === 'play' ? null : { id: e.pointerId, ...p };
   if (tap || drag) return;                                     // one thumb only
-  if (p.y < TRAY.y - SLOT_GRAB_PAD || p.y > TRAY.y + TRAY.h + SLOT_GRAB_PAD) return;
-  const slot = SLOT_X.findIndex(x => Math.abs(p.x - x) <= SLOT_W / 2);
-  if (slot < 0) return;
+  const onTray = p.y >= TRAY.y - SLOT_GRAB_PAD && p.y <= TRAY.y + TRAY.h + SLOT_GRAB_PAD;
+  const slot = onTray ? SLOT_X.findIndex(x => Math.abs(p.x - x) <= SLOT_W / 2) : -1;
+  const kind = SALMON[slot] || queued;                         // with a fish in hand, a drag can start anywhere
+  if (!kind) return;
   const room = toWorld({ clientX: 0, clientY: innerHeight }).y - p.y - 8;
   drag = {
-    id: e.pointerId, kind: SALMON[slot], x0: p.x, y0: p.y, x: p.x, y: p.y, aimX: p.x, aimY: p.y,
+    id: e.pointerId, kind, fromTray: slot >= 0, x0: p.x, y0: p.y, x: p.x, y: p.y, aimX: p.x, aimY: p.y,
     fullPull: Math.min(FULL_PULL, Math.max(LEAST_FULL_PULL, room)),
   };
 });
@@ -1224,9 +1227,13 @@ addEventListener('pointerup', e => {
   if (!STEADY_AIM || Math.hypot(drag.x - drag.aimX, drag.y - drag.aimY) > STEADY_GAP) {
     drag.aimX = drag.x; drag.aimY = drag.y;                    // ...unless it was a quick flick the ring hasn't caught up with
   }
-  const aim = aimAngle(), kind = drag.kind, reach = throwReach();
+  const aim = aimAngle(), { kind, fromTray } = drag, reach = throwReach();
+  const tapped = Math.hypot(drag.x - drag.x0, drag.y - drag.y0) < MIN_DRAG;
   drag = null;
-  if (aim !== null && fishReady()) throwFish(aim, kind, reach);
+  if (fromTray && tapped) queued = kind;                       // even while the last fish is still in the air
+  if (aim === null || !fishReady()) return;
+  if (queued === kind) queued = null;
+  throwFish(aim, kind, reach);
 });
 addEventListener('pointercancel', e => { if (drag && e.pointerId === drag.id) drag = null; });
 addEventListener('blur', () => { drag = null; });
