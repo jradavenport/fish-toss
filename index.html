@@ -24,7 +24,7 @@
 'use strict';
 
 // Shown on the start and game over screens. Raise the last number for each version put online.
-const VERSION = '0.1.4';
+const VERSION = '0.1.5';
 
 // ===========================================================================
 // TUNING. Distances are logical pixels (the world is W x H), times are seconds.
@@ -40,9 +40,10 @@ let MAX_BOUNCES = 1;            // side-stall bounces allowed; 0 = hitting a sta
 const RELOAD_TIME = 0.2;          // pause before the next fish is in hand
 let AIM_PULL_BACK = true;       // true: drag away from the target (slingshot). false: drag toward it
 const MIN_DRAG = 14;              // shorter drags cancel the throw
-let PULL_POWER = false;         // true: a longer pull throws farther. false: every throw goes the full distance
-const FULL_PULL = 70;             // a drag this long throws the full distance
-const MIN_RANGE = 60, MAX_RANGE = 400;              // how far the shortest and longest pulls throw
+let PULL_POWER = true;          // true: a longer pull throws farther. false: every throw goes the full distance
+const FULL_PULL = 80;             // a drag this long throws all the way to the back row
+const MIN_REACH = 60, MAX_REACH = 360;              // how far up the market the shortest and longest pulls land
+const OVERTHROW = 60;             // a fish with more than this still to go sails over a customer's head
 const MAX_AIM_ANGLE = 80;         // degrees either side of straight up
 const AIM_STUB_START = 28, AIM_STUB_MIN = 12, AIM_STUB_MAX = 56;   // the stub grows with the pull
 
@@ -65,7 +66,8 @@ const CLEAR_WINDOW = 0.35;        // ...and stays open this long, so a person ca
 // Customers
 let ORDER_SCORES = [0, 5, 10];   // score at which the 1st, 2nd and 3rd order can wait at once
 const EXTRA_ARRIVAL_MIN = 0.5, EXTRA_ARRIVAL_MAX = 2;   // seconds before a 2nd or 3rd customer joins
-const CUSTOMER_Y = 128;
+const CUSTOMER_Y = 128;           // the back row, where the farthest customers stand...
+const CUSTOMER_Y_NEAR = 315;      // ...and the nearest, about halfway to the counter
 const CUSTOMER_HIT = { w: 32, h: 46 };    // generous, so catches feel kind
 const CUSTOMER_MARGIN = 28;       // keep this far from the stalls
 const CUSTOMER_GAP = 60;          // between waiting customers, so bubbles don't overlap (61 is the most that always fits)
@@ -74,7 +76,8 @@ const VACATED_TIME = 0.7;         // ...for this many seconds
 let CUSTOMER_PATIENCE = 10;     // seconds before a customer gives up and leaves
 const PATIENCE_WARNING = 3;       // the bubble flashes for the last few seconds
 const FED_UP_SPEED = 75;          // how fast they walk forward to complain, and storm off after
-const COMPLAIN_ROWS = [240, 290]; // which rows (from ROWS) they come forward to
+const COMPLAIN_ROWS = ROWS.slice(0, 4);   // rows they may come forward to: one of the next two ahead of them
+const COMPLAIN_STEP = 25;         // but at least this far
 const STOMP_SPEED = 90;           // how fast angry people stamp their feet
 const COMPLAIN_TIME = 2.5;        // seconds they stand there complaining, blocking shots
 
@@ -85,8 +88,8 @@ let SNOW_PACE = 1;              // and in full snow
 const WEATHER_GAP_MIN = 25, WEATHER_GAP_MAX = 60;   // dry seconds between spells
 const WEATHER_LENGTH_MIN = 10, WEATHER_LENGTH_MAX = 20;
 const WEATHER_FADE = 2;           // seconds to build up and to die away
-const SNOW_FLAKES = 110, SNOW_PATCHES = 90;
-const SNOW_SPEED = 60;
+const SNOW_FLAKES = 240, SNOW_PATCHES = 12;
+const SNOW_SPEED = 120, SNOW_DRIFT = 28;           // falling, and blowing to the right
 const RAIN_DROPS = 80, RAIN_SPLASHES = 26;
 const RAIN_SPEED = 620;
 
@@ -111,23 +114,23 @@ const MUTE_BUTTON = { x: W / 2, w: 76, h: 34 };      // in the strip at the top;
 
 // ===========================================================================
 // PLAYTEST OPTIONS. Add these to the page address to try a variant for that visit only, such as
-//   ?bounces=1            or several at once:   ?bounces=2&patience=6
-// Anything out of range is ignored. Active options are listed beside the version number.
+//   ?bounces=0            or several at once:   ?bounces=2&patience=6
+// Anything out of range is ignored. The settings in use are listed under the version number.
 //   bounces=0 to 5        (normally 1) times a fish can bounce off the side stalls
-//   power=1               a longer pull throws farther
+//   power=0               every throw goes the full distance, however short the pull
 //   drag=toward           drag toward the target instead of pulling back
 //   orders=5,10           scores at which the 2nd and 3rd order can appear
 //   patience=2 to 60      seconds before a customer gives up
 //   snowpace=0.3 to 2     walking speed multiplier in snow
+//   soundinfo=1           show how the sound is keeping up, to track down lag
 // ===========================================================================
-const activeOptions = [];
+let SOUND_INFO = false;
 {
   const params = new URLSearchParams(globalThis.location?.search || '');
   const option = (name, pattern, apply) => {
     const value = params.get(name);
     if (value === null) return;
-    if (pattern.test(value) && apply(value) !== false) activeOptions.push(`${name} ${value}`);
-    else console.warn(`Ignored option ${name}=${value}`);
+    if (!pattern.test(value) || apply(value) === false) console.warn(`Ignored option ${name}=${value}`);
   };
   const number = /^\d+(\.\d+)?$/, within = (v, min, max) => +v >= min && +v <= max;
   option('bounces', /^[0-5]$/, v => { MAX_BOUNCES = +v; });
@@ -135,6 +138,7 @@ const activeOptions = [];
   option('drag', /^(toward|back)$/, v => { AIM_PULL_BACK = v === 'back'; });
   option('orders', /^\d+,\d+$/, v => { ORDER_SCORES = [0, ...v.split(',').map(Number)]; });
   option('patience', number, v => within(v, 2, 60) && (CUSTOMER_PATIENCE = +v));
+  option('soundinfo', /^[01]$/, v => { SOUND_INFO = v === '1'; });
   option('snowpace', number, v => within(v, 0.3, 2) && (SNOW_PACE = +v));
 }
 
@@ -188,7 +192,8 @@ let silentLoop = null;
 function playThroughSilentSwitch(fromTouch = false) {
   const session = globalThis.navigator?.audioSession;
   if (session) {
-    try { session.type = muted ? 'ambient' : 'playback'; } catch { /* not supported */ }
+    const type = muted ? 'ambient' : 'playback';               // only when it changes: this runs on every touch
+    try { if (session.type !== type) session.type = type; } catch { /* not supported */ }
     return;
   }
   if (!fromTouch || !/iPhone|iPad|iPod/.test(navigator.userAgent)) return;
@@ -217,18 +222,26 @@ function toggleMute() {
 const AudioCtx = globalThis.AudioContext || globalThis.webkitAudioContext;
 let muted = false;                // resets when the page reloads
 playThroughSilentSwitch();
-const audio = AudioCtx ? new AudioCtx() : null;
-const master = audio ? audio.createGain() : null;
-if (master) master.connect(audio.destination);
+let audio = null, master = null;
+function openAudio() {
+  audio = new AudioCtx({ latencyHint: 'interactive' });
+  master = audio.createGain();
+  master.gain.value = muted ? 0 : 1;
+  master.connect(audio.destination);
+}
+if (AudioCtx) openAudio();
+let soundsLoading = 0;
 const takes = {};                 // sound name -> decoded recordings
 
 async function loadSound(name, file) {
+  soundsLoading++;
   try {
     const res = await fetch('sounds/' + file);
     if (!res.ok) throw new Error(res.status);
     const data = await audio.decodeAudioData(await res.arrayBuffer());
     (takes[name] ||= []).push(data);
   } catch (err) { console.warn(`sounds/${file} didn't load, so it will be silent.`, err); }
+  soundsLoading--;
 }
 if (audio) for (const name in SOUND_FILES) SOUND_FILES[name].forEach(file => loadSound(name, file));
 
@@ -252,6 +265,29 @@ function wakeAudio() {
   silence.start();
 }
 for (const type of ['pointerdown', 'pointerup', 'touchend', 'click']) addEventListener(type, wakeAudio);
+
+// Phones can stall the sound for a moment (a call, another app, a busy phone), after which it may play
+// late. The sound's own clock then falls behind the real one, so watch for that, and start afresh on the
+// tap that begins the next game.
+const SOUND_BEHIND = 0.1;         // seconds
+let bestOffset = Infinity, soundBehind = 0, soundRestarts = 0;
+function checkSoundClock() {
+  if (!audio || audio.state !== 'running') return;
+  const offset = performance.now() / 1000 - audio.currentTime;
+  bestOffset = Math.min(bestOffset, offset);
+  soundBehind = offset - bestOffset;
+}
+function freshenAudio() {
+  if (!audio || soundsLoading || soundBehind < SOUND_BEHIND) return;
+  audio.close().catch(() => {});
+  openAudio();
+  bestOffset = Infinity; soundBehind = 0; soundRestarts++;
+  wakeAudio();
+}
+function soundInfo() {
+  const ms = v => v === undefined ? '-' : Math.round(v * 1000);
+  return audio ? `SOUND OUT ${ms(audio.outputLatency)}  BEHIND ${ms(soundBehind)}  RESTARTS ${soundRestarts}` : 'NO SOUND';
+}
 document.addEventListener('visibilitychange', () => { if (!document.hidden) wakeAudio(); });   // back from another app
 
 // ===========================================================================
@@ -505,20 +541,20 @@ function drawPasserby(p) {
 // served: the salmon they just caught, if any
 function drawCustomer(c, time, served) {
   const wave = Math.floor(time * 4) % 2, up = served || wave;
-  if (!drawSprite('customer', served ? 2 : wave, c.x, CUSTOMER_Y, { colors: { skin: c.skin, hair: c.hair } })) {
-    drawFigure(c.x, CUSTOMER_Y, {
+  if (!drawSprite('customer', served ? 2 : wave, c.x, c.y, { colors: { skin: c.skin, hair: c.hair } })) {
+    drawFigure(c.x, c.y, {
       shirt: C.yellow, hair: c.hair, skin: c.skin, pants: C.woodDark,
       left: up ? [-11, -14] : [-13, -7], right: up ? [11, -14] : [13, -7],
     });
   }
-  if (served) drawFish(c.x, CUSTOMER_Y - 50, 0, served);
+  if (served) drawFish(c.x, c.y - 50, 0, served);
 }
 
 // What the customer wants, with their patience running down underneath
 function drawOrder(c) {
   const left = Math.max(0, c.patience / CUSTOMER_PATIENCE), late = c.patience < PATIENCE_WARNING;
   const paper = late && Math.floor(c.patience * 5) % 2 ? C.yellow : C.white;
-  const x = c.x - 27, y = 28;
+  const x = c.x - 27, y = c.y - 100;
   rect(x, y + 2, 54, 40, paper);
   rect(x + 2, y, 50, 44, paper);
   poly([[c.x - 5, y + 44], [c.x + 5, y + 44], [c.x, y + 52]], paper);
@@ -554,11 +590,11 @@ function drawTray(taken) {
   });
 }
 
-// White at first, then yellow once the throw is long enough to reach the customers
-function drawAimStub(aim, range) {
-  const power = PULL_POWER ? (range - MIN_RANGE) / (MAX_RANGE - MIN_RANGE) : 0.6;
+// White at first, then yellow once the throw is long enough to reach the back row
+function drawAimStub(aim, reach) {
+  const power = PULL_POWER ? (reach - MIN_REACH) / (MAX_REACH - MIN_REACH) : 0.6;
   const length = AIM_STUB_MIN + (AIM_STUB_MAX - AIM_STUB_MIN) * power;
-  const reaches = FISH_HOME.y - Math.cos(aim) * range < CUSTOMER_Y + FISH_RADIUS;
+  const reaches = FISH_HOME.y - reach < CUSTOMER_Y + FISH_RADIUS;
   for (let i = 0; i < 4; i++) {
     const d = AIM_STUB_START + length * i / 3;
     rect(FISH_HOME.x + Math.sin(aim) * d - 2, FISH_HOME.y - Math.cos(aim) * d - 2, 4, 4, reaches ? C.yellow : C.white);
@@ -670,7 +706,7 @@ function drawSnow(wet, time) {
   for (let i = 0; i < SNOW_FLAKES * wet; i++) {
     const size = scatter(i, 3) < 0.35 ? 4 : 2;                 // big flakes fall faster, so they look nearer
     const y = top + (time * SNOW_SPEED * (size === 4 ? 1.3 : 0.8) + scatter(i, 4) * span) % span;
-    const x = (scatter(i, 5) * W + Math.sin(time * 1.3 + i) * 10 + W) % W;
+    const x = (scatter(i, 5) * W + time * SNOW_DRIFT * (size === 4 ? 1.3 : 0.8) + Math.sin(time * 1.3 + i) * 4 + W) % W;
     rect(x, y, size, size, C.white);
   }
   g.globalAlpha = 1;
@@ -721,11 +757,11 @@ function drawEffect(e) {
   const k = e.t / e.life;
   if (e.type === 'gone') {                                     // served customer blinks out
     if (k < 0.5 || Math.floor(e.t * 16) % 2) drawCustomer(e.who, 0, e.kind);
-    text('+1', e.who.x, CUSTOMER_Y - 76 - k * 12, 2, C.yellow, 'center');
+    text('+1', e.who.x, e.who.y - 76 - k * 12, 2, C.yellow, 'center');
   } else if (e.type === 'drop') {                              // spent fish flops to the floor
     if (k < 0.6 || Math.floor(e.t * 16) % 2) drawFish(e.x, e.y + Math.min(1, k * 3) * e.fall, e.angle, e.kind);
-  } else if (e.type === 'nope') {
-    text('NOPE', e.x, CUSTOMER_Y + 24, 2, C.white, 'center');
+  } else if (e.type === 'say') {
+    text(e.words, Math.max(66, Math.min(W - 66, e.x)), e.y + 24, 2, C.white, 'center');
   } else if (e.type === 'slap') {
     drawSlapStar(e.x, e.y);
     drawFish(e.x, e.y, e.angle, e.kind);
@@ -808,7 +844,7 @@ function addCustomer() {
   if (!spots.length) return;
   if (!customers.length) blockedFor = clearFor = 0;
   customers.push({
-    x: pick(spots), skin: pick(SKINS), hair: pick(HAIRS), wants: pick(SALMON), patience: CUSTOMER_PATIENCE,
+    x: pick(spots), y: rand(CUSTOMER_Y, CUSTOMER_Y_NEAR), skin: pick(SKINS), hair: pick(HAIRS), wants: pick(SALMON), patience: CUSTOMER_PATIENCE,
   });
   arriveIn = rand(EXTRA_ARRIVAL_MIN, EXTRA_ARRIVAL_MAX);
 }
@@ -820,8 +856,9 @@ function removeCustomer(c) {
 
 // Out of patience: they walk forward into the crowd, stand there complaining, then storm off to one side
 function customerLeaves(c) {
+  const ahead = COMPLAIN_ROWS.filter(y => y >= c.y + COMPLAIN_STEP).slice(0, 2);
   crowd.push({
-    x: c.x, y: CUSTOMER_Y, row: pickRow(COMPLAIN_ROWS), dir: pick([-1, 1]), speed: FED_UP_SPEED, walked: 0,
+    x: c.x, y: c.y, row: pickRow(ahead), dir: pick([-1, 1]), speed: FED_UP_SPEED, walked: 0,
     slapped: false, stun: 0, fedUp: true, complain: COMPLAIN_TIME, shirt: C.yellow, pants: C.woodDark, skin: c.skin, hair: c.hair,
   });
   removeCustomer(c);
@@ -864,16 +901,18 @@ function spawnPasserby() {
 
 // Would a throw at any waiting customer right now get past everyone?
 function shotIsClear() {
-  const up = FISH_HOME.y - (CUSTOMER_Y - CUSTOMER_HIT.h / 2);
   const reach = PERSON_HIT.w / 2 + FISH_RADIUS + CLEAR_SLACK;
   return customers.some(c => [-8, 0, 8].some(offset => {       // left, middle and right of each customer
+    const up = FISH_HOME.y - (c.y - CUSTOMER_HIT.h / 2);
     const across = c.x + offset - FISH_HOME.x, len = Math.hypot(across, up);
     const vx = across / len * FISH_SPEED, vy = up / len * FISH_SPEED;
+    const caught = (FISH_HOME.y - c.y - FISH_RADIUS) / vy;
     return crowd.every(p => {
+      if (p.y <= c.y) return true;                             // behind the customer, so not in the way
       const walk = p.y < p.row || isStanding(p) ? 0 : p.dir * p.speed * pace;
       const gap = t => FISH_HOME.x + vx * t - (p.x + walk * t);
       const enter = gap((FISH_HOME.y - p.y - FISH_RADIUS) / vy);
-      const leave = gap((FISH_HOME.y - p.y + PERSON_HIT.h + FISH_RADIUS) / vy);
+      const leave = gap(Math.min(caught, (FISH_HOME.y - p.y + PERSON_HIT.h + FISH_RADIUS) / vy));
       return enter * leave > 0 && Math.min(Math.abs(enter), Math.abs(leave)) > reach;
     });
   }));
@@ -918,17 +957,17 @@ function aimAngle() {
 
 const fishReady = () => mode === 'play' && !fish && reload <= 0 && freeze <= 0;
 
-// How far the current drag would throw
-function throwRange() {
-  if (!PULL_POWER) return MAX_RANGE;
+// How far up the market the current drag would throw. Measured straight up, so a bounce doesn't use it up.
+function throwReach() {
+  if (!PULL_POWER) return MAX_REACH;
   const pull = Math.hypot(drag.x - drag.x0, drag.y - drag.y0);
   const power = Math.max(0, Math.min(1, (pull - MIN_DRAG) / (FULL_PULL - MIN_DRAG)));
-  return MIN_RANGE + (MAX_RANGE - MIN_RANGE) * power;
+  return MIN_REACH + (MAX_REACH - MIN_REACH) * power;
 }
 
-function throwFish(aim, kind, range = MAX_RANGE) {
+function throwFish(aim, kind, reach = MAX_REACH) {
   fish = {
-    kind, range, flown: 0,
+    kind, landY: FISH_HOME.y - reach, tooFar: null,
     x: FISH_HOME.x, y: FISH_HOME.y, vx: Math.sin(aim) * FISH_SPEED, vy: -Math.cos(aim) * FISH_SPEED,
     angle: aim - Math.PI / 2, spin: aim < 0 ? -FISH_SPIN : FISH_SPIN, bounces: 0,
   };
@@ -960,12 +999,16 @@ function updateFish(dt) {
   for (let i = 0; i < n; i++) {
     fish.x += fish.vx * dt / n;
     fish.y += fish.vy * dt / n;
-    fish.flown += FISH_SPEED * dt / n;
 
-    const customer = customers.find(c => touches(c.x, CUSTOMER_Y, CUSTOMER_HIT));
+    let customer = customers.find(c => touches(c.x, c.y, CUSTOMER_HIT));
+    if (fish.tooFar && customer !== fish.tooFar) {             // it has sailed right over someone's head
+      effects.push({ type: 'say', words: 'TOO FAR', x: fish.tooFar.x, y: fish.tooFar.y, t: 0, life: 0.7 });
+      fish.tooFar = null;
+    }
+    if (customer && PULL_POWER && fish.y - fish.landY > OVERTHROW) { fish.tooFar = customer; customer = null; }
     if (customer) {
       if (fish.kind !== customer.wants) {                      // they refuse it, and keep waiting
-        effects.push({ type: 'nope', x: customer.x, t: 0, life: 0.7 });
+        effects.push({ type: 'say', words: 'NOPE', x: customer.x, y: customer.y, t: 0, life: 0.7 });
         dropFish(16);
         endFlight();
         sound.wrongFish();
@@ -1000,7 +1043,7 @@ function updateFish(dt) {
       fish.spin *= -1;
     }
     if (fish.y < BACK_WALL_Y + FISH_RADIUS) { dropFish(16); endFlight(); return; }
-    if (PULL_POWER && fish.flown >= fish.range) { dropFish(6); endFlight(); return; }   // fell short
+    if (PULL_POWER && fish.y <= fish.landY) { dropFish(6); endFlight(); return; }   // fell short
   }
 }
 
@@ -1033,8 +1076,7 @@ function renderPlay() {
   g.drawImage(sprites.background || floorLayer, 0, 0);
   const { wet } = weather, snowing = weather.kind === 'snow';
   if (wet > 0) { if (snowing) drawSnowyGround(wet); else drawWetGround(wet, clock); }
-  customers.forEach(c => drawCustomer(c, clock, null));
-  [...crowd].sort((a, b) => a.y - b.y).forEach(drawPasserby);
+  [...customers, ...crowd].sort((a, b) => a.y - b.y).forEach(p => p.wants ? drawCustomer(p, clock, null) : drawPasserby(p));
   g.drawImage(sprites.stalls || stallLayer, 0, 0);
 
   const held = drag && fishReady() ? drag.kind : null;
@@ -1042,7 +1084,7 @@ function renderPlay() {
   drawTray(drag && drag.kind);
   drawThrower(aim, held);
   if (wet > 0) { if (snowing) drawSnow(wet, clock); else drawRain(wet, clock); }
-  if (aim !== null) drawAimStub(aim, throwRange());
+  if (aim !== null) drawAimStub(aim, throwReach());
   if (freeze <= 0) crowd.filter(isStanding).forEach(drawGrumble);
   customers.forEach(drawOrder);
   effects.forEach(drawEffect);
@@ -1050,7 +1092,7 @@ function renderPlay() {
   drawHud();
 
   if (mode === 'title') {
-    if (Math.floor(clock * 2) % 2 === 0) text('TAP TO START', W / 2, 588, 2, C.yellow, 'center');
+    if (Math.floor(clock * 2) % 2 === 0) text('TAP TO START', W / 2, 574, 2, C.yellow, 'center');
   } else if (!hasThrown && !drag) {
     const slide = (clock % 1.4) / 1.4 * 44 * (AIM_PULL_BACK ? 1 : -1);
     disc(SLOT_X[SALMON.indexOf(customers[0].wants)], TRAY.y + 34 + slide, 7, C.yellow);
@@ -1069,11 +1111,12 @@ function renderOver() {
     text('TAP TO RESTART', W / 2, 540, 2, C.yellow, 'center');
 }
 
-// Small print: the version, and any playtest options in use
+// Small print: the version and the settings in use, so a screenshot says what was being played
 function drawVersion() {
-  let line = [`V${VERSION}`, ...activeOptions].join('  ').toUpperCase().replace(/,/g, '-');
-  if (line.length > 36) line = `V${VERSION}  ${activeOptions.length} OPTIONS ON`;    // too wide to list
-  text(line, W / 2, 624, 1, C.grey, 'center');
+  [`V${VERSION}  BOUNCES ${MAX_BOUNCES}  POWER ${+PULL_POWER}`,
+    `DRAG ${AIM_PULL_BACK ? 'BACK' : 'TOWARD'}  ORDERS ${ORDER_SCORES.slice(1).join('-')}`,
+    SOUND_INFO ? soundInfo() : `PATIENCE ${CUSTOMER_PATIENCE}  SNOWPACE ${SNOW_PACE}`,
+  ].forEach((line, i) => text(line, W / 2, 602 + i * 12, 1, C.grey, 'center'));
 }
 
 function render() {
@@ -1110,14 +1153,14 @@ addEventListener('pointerup', e => {
   if (tap && e.pointerId === tap.id) {
     const p = toWorld(e);
     if (Math.hypot(p.x - tap.x, p.y - tap.y) > TAP_SLOP) return;
-    if (mode === 'title' || (mode === 'over' && overTime > GAME_OVER_LOCK)) newGame();
+    if (mode === 'title' || (mode === 'over' && overTime > GAME_OVER_LOCK)) { freshenAudio(); newGame(); }
     return;
   }
   if (!drag || e.pointerId !== drag.id) return;
   Object.assign(drag, toWorld(e));
-  const aim = aimAngle(), kind = drag.kind, range = throwRange();
+  const aim = aimAngle(), kind = drag.kind, reach = throwReach();
   drag = null;
-  if (aim !== null && fishReady()) throwFish(aim, kind, range);
+  if (aim !== null && fishReady()) throwFish(aim, kind, reach);
 });
 addEventListener('pointercancel', e => { if (drag && e.pointerId === drag.id) drag = null; });
 addEventListener('blur', () => { drag = null; });
@@ -1145,6 +1188,7 @@ let last = 0, pending = 0;
 function loop(now) {
   pending += Math.min(0.1, (now - last) / 1000);               // a hidden tab doesn't fast-forward
   last = now;
+  checkSoundClock();
   while (pending >= STEP) { update(STEP); pending -= STEP; }
   render();
   requestAnimationFrame(loop);
