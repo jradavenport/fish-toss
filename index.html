@@ -24,7 +24,7 @@
 'use strict';
 
 // Shown on the start and game over screens. Raise the last number for each version put online.
-const VERSION = '0.1.8';
+const VERSION = '0.1.9';
 
 // ===========================================================================
 // TUNING. Distances are logical pixels (the world is W x H), times are seconds.
@@ -38,10 +38,11 @@ const FISH_SPIN = 14;             // radians per second
 const FISH_RADIUS = 7;            // for collisions
 let MAX_BOUNCES = 1;            // side-stall bounces allowed; 0 = hitting a stall is a miss
 const RELOAD_TIME = 0.2;          // pause before the next fish is in hand
-let AIM_PULL_BACK = true;       // true: drag away from the target (slingshot). false: drag toward it
+let AIM_PULL_BACK = false;      // false: drag toward the target. true: drag away from it (slingshot)
 const MIN_DRAG = 14;              // shorter drags cancel the throw
-let PULL_POWER = true;          // true: a longer pull throws farther. false: every throw goes the full distance
-let FULL_PULL = 110;            // a drag this long throws all the way to the back; longer makes the ring move slower
+let PULL_POWER = true;          // true: a longer drag throws farther. false: every throw goes the full distance
+let FULL_PUSH = 180;            // a drag this long throws all the way to the back; longer makes the ring move slower
+let FULL_PULL = 110;            // the same for AIM_PULL_BACK, where there's less room for the thumb
 const LEAST_FULL_PULL = 70;       // it shrinks as far as this if the thumb starts low, with less room below it
 const MAX_REACH = 360;            // how far up the market a full pull lands
 let STEADY_AIM = true;          // smooth out small thumb shakes, and the slip as it lifts off
@@ -99,6 +100,7 @@ const RAIN_SPEED = 620;
 
 // Rules
 const SLAP_LIMIT = 3;
+let SLAP_EARN_BACK = 2;         // catches that earn back one slap; 0 = never
 const SLAPPED_STOP = 1.2;         // seconds a slapped passer-by stands there fuming before walking on
 const SLAP_FREEZE = 0.35;
 const FINAL_SLAP_FREEZE = 0.9;
@@ -121,9 +123,10 @@ const MUTE_BUTTON = { x: W / 2, w: 76, h: 34 };      // in the strip at the top;
 //   ?bounces=0            or several at once:   ?bounces=2&patience=6
 // Anything out of range is ignored. Any that differ from the defaults are listed under the version number.
 //   bounces=0 to 5        (normally 1) times a fish can bounce off the side stalls
-//   power=0               every throw goes the full distance, however short the pull
+//   power=0               every throw goes the full distance, however short the drag
 //   aim=quick             the old aiming: the ring moves faster and shows every shake
-//   drag=toward           drag toward the target instead of pulling back
+//   drag=back             pull back like a slingshot instead of dragging toward the target
+//   earn=0 to 9           (normally 2) catches that earn back a slap; 0 = slaps are never forgiven
 //   orders=5,10           scores at which the 2nd and 3rd order can appear
 //   patience=2 to 60      seconds before a customer gives up
 //   snowpace=0.3 to 2     walking speed multiplier in snow
@@ -132,7 +135,7 @@ const MUTE_BUTTON = { x: W / 2, w: 76, h: 34 };      // in the strip at the top;
 let SOUND_INFO = false;
 const settings = () => [
   `BOUNCES ${MAX_BOUNCES}`, `POWER ${+PULL_POWER}`, `AIM ${STEADY_AIM ? 'STEADY' : 'QUICK'}`, `DRAG ${AIM_PULL_BACK ? 'BACK' : 'TOWARD'}`,
-  `ORDERS ${ORDER_SCORES.slice(1).join('-')}`, `PATIENCE ${CUSTOMER_PATIENCE}`, `SNOWPACE ${SNOW_PACE}`,
+  `EARN ${SLAP_EARN_BACK}`, `ORDERS ${ORDER_SCORES.slice(1).join('-')}`, `PATIENCE ${CUSTOMER_PATIENCE}`, `SNOWPACE ${SNOW_PACE}`,
 ];
 const defaultSettings = settings();
 {
@@ -145,8 +148,9 @@ const defaultSettings = settings();
   const number = /^\d+(\.\d+)?$/, within = (v, min, max) => +v >= min && +v <= max;
   option('bounces', /^[0-5]$/, v => { MAX_BOUNCES = +v; });
   option('power', /^[01]$/, v => { PULL_POWER = v === '1'; });
-  option('aim', /^(steady|quick)$/, v => { if (v === 'quick') { STEADY_AIM = false; FULL_PULL = 80; } });
+  option('aim', /^(steady|quick)$/, v => { if (v === 'quick') { STEADY_AIM = false; FULL_PULL = FULL_PUSH = 80; } });
   option('drag', /^(toward|back)$/, v => { AIM_PULL_BACK = v === 'back'; });
+  option('earn', /^\d$/, v => { SLAP_EARN_BACK = +v; });
   option('orders', /^\d+,\d+$/, v => { ORDER_SCORES = [0, ...v.split(',').map(Number)]; });
   option('patience', number, v => within(v, 2, 60) && (CUSTOMER_PATIENCE = +v));
   option('soundinfo', /^[01]$/, v => { SOUND_INFO = v === '1'; });
@@ -190,6 +194,7 @@ const sound = {
   slap() { play('slap'); },
   catch() { play('catch'); },
   gameOver() {},
+  slapForgiven() {},  // enough catches to earn back a slap
   wrongFish() {},
   customerLeaves() {},
   rain() {},          // a shower begins: start a loop here...
@@ -750,8 +755,10 @@ function drawMuteButton() {
 function drawHud() {
   text(score, 10, 6, 2, C.white);
   for (let i = 0; i < SLAP_LIMIT; i++) {
-    const x = W - 20 - (SLAP_LIMIT - 1 - i) * 22, col = i < slaps ? C.red : '#3b4259';
-    line(x - 5, 9, x + 5, 19, 4, col);
+    const x = W - 20 - (SLAP_LIMIT - 1 - i) * 22, empty = '#3b4259';
+    const forgiven = effects.find(e => e.type === 'forgiven' && e.slot === i);
+    const col = i < slaps ? C.red : forgiven && Math.floor(forgiven.t * 10) % 2 === 0 ? C.green : empty;
+    line(x - 5, 9, x + 5, 19, 4, i === slaps - 1 && earned ? empty : col);   // half gone: on its way to being earned back
     line(x + 5, 9, x - 5, 19, 4, col);
   }
 }
@@ -822,7 +829,7 @@ const stallLayer = bake(() => {                                // drawn over the
 // ===========================================================================
 let mode;                         // 'title', 'play' or 'over'
 let tap = null;                   // { id, x, y } of a touch that began outside play
-let score, slaps, crowd, fish, effects;
+let score, slaps, earned, crowd, fish, effects;
 let customers, vacated, arriveIn; // who's waiting, spots just left as { x, left }, seconds to the next extra arrival
 let clock, spawnIn, reload, freeze, overTime, hasThrown;
 let blockedFor, clearFor;         // crowd relief: seconds without / with a clear shot
@@ -844,7 +851,7 @@ function newGame() {
   if (weather && weather.on && weather.kind === 'rain') sound.rainEnd();
   weather = { kind: 'rain', on: false, left: rand(0, WEATHER_GAP_MAX), wet: 0 };   // the first spell may come early
   mode = 'play';
-  score = slaps = 0;
+  score = slaps = earned = 0;                                  // earned: catches so far toward losing a slap
   crowd = []; effects = []; fish = null; drag = null;
   clock = spawnIn = reload = freeze = overTime = 0;
   hasThrown = false;
@@ -1025,6 +1032,15 @@ function touches(x, footY, box) {
   return Math.hypot(fish.x - nx, fish.y - ny) < FISH_RADIUS;
 }
 
+// Catches only count while there's a slap to work off
+function earnBackSlap() {
+  if (!slaps || !SLAP_EARN_BACK || ++earned < SLAP_EARN_BACK) return;
+  earned = 0;
+  slaps--;
+  effects.push({ type: 'forgiven', slot: slaps, t: 0, life: 0.9 });
+  sound.slapForgiven();
+}
+
 function endFlight() {
   fish = null;
   reload = RELOAD_TIME;
@@ -1057,6 +1073,7 @@ function updateFish(dt) {
         return;
       }
       score++;
+      earnBackSlap();
       effects.push({ type: 'gone', who: customer, kind: fish.kind, t: 0, life: 0.7 });
       removeCustomer(customer);
       endFlight();
@@ -1139,7 +1156,7 @@ function renderPlay() {
   } else if (!hasThrown && !drag) {
     const slide = (clock % 1.4) / 1.4 * 44 * (AIM_PULL_BACK ? 1 : -1);
     disc(SLOT_X[SALMON.indexOf(customers[0].wants)], TRAY.y + 34 + slide, 7, C.yellow);
-    text(AIM_PULL_BACK ? 'GRAB THEIR FISH AND PULL BACK' : 'GRAB THEIR FISH AND DRAG', W / 2, 612, 1, C.white, 'center');
+    text(AIM_PULL_BACK ? 'GRAB THEIR FISH AND PULL BACK' : 'DRAG THEIR FISH TOWARD THEM', W / 2, 612, 1, C.white, 'center');
   }
 }
 
@@ -1189,7 +1206,7 @@ addEventListener('pointerdown', e => {
   const room = toWorld({ clientX: 0, clientY: innerHeight }).y - p.y - 8;
   drag = {
     id: e.pointerId, kind: SALMON[slot], x0: p.x, y0: p.y, x: p.x, y: p.y, aimX: p.x, aimY: p.y,
-    full: AIM_PULL_BACK ? Math.min(FULL_PULL, Math.max(LEAST_FULL_PULL, room)) : FULL_PULL,
+    full: AIM_PULL_BACK ? Math.min(FULL_PULL, Math.max(LEAST_FULL_PULL, room)) : FULL_PUSH,
   };
 });
 addEventListener('pointermove', e => {
