@@ -81,6 +81,7 @@ const RAIN_SPEED = 620;
 const SLAP_LIMIT = 3;
 const SLAP_FREEZE = 0.35;
 const FINAL_SLAP_FREEZE = 0.9;
+const TAP_SLOP = 14;              // a touch that moves further than this isn't a tap
 const GAME_OVER_LOCK = 0.7;       // ignore taps this long so a stray one doesn't restart
 
 // Layout
@@ -150,17 +151,25 @@ async function loadSound(name, file) {
 if (audio) for (const name in SOUND_FILES) SOUND_FILES[name].forEach(file => loadSound(name, file));
 
 function play(name) {
-  if (!audio || !takes[name]) return;
-  // If the first touch is still waking the audio up, this waits and plays as soon as it's ready
+  if (!audio || !takes[name] || audio.state !== 'running') return;
   const source = audio.createBufferSource();
   source.buffer = pick(takes[name]);
   source.connect(audio.destination);
   source.start();
 }
 
-// Phones keep sound off until the player touches the screen
-const wakeAudio = () => { if (audio && audio.state !== 'running') audio.resume().catch(() => {}); };
-for (const type of ['pointerdown', 'pointerup', 'touchend']) addEventListener(type, wakeAudio);
+// Phones keep sound off until the player touches the screen. On iPhones a tap counts but a drag
+// doesn't, and throwing is a drag, so the game opens with a tap-to-start screen.
+function wakeAudio() {
+  if (!audio || audio.state === 'running') return;
+  audio.resume().catch(() => {});
+  const silence = audio.createBufferSource();                  // older iPhones also need a sound started by the tap
+  silence.buffer = audio.createBuffer(1, 1, audio.sampleRate);
+  silence.connect(audio.destination);
+  silence.start();
+}
+for (const type of ['pointerdown', 'pointerup', 'touchend', 'click']) addEventListener(type, wakeAudio);
+document.addEventListener('visibilitychange', () => { if (!document.hidden) wakeAudio(); });   // back from another app
 
 // ===========================================================================
 // SPRITES. PNG files in art/, one art pixel per image pixel; see art/README.md.
@@ -614,7 +623,9 @@ const stallLayer = bake(() => {                                // drawn over the
 // ===========================================================================
 // GAME STATE
 // ===========================================================================
-let mode, score, slaps, crowd, fish, effects;
+let mode;                         // 'title', 'play' or 'over'
+let tap = null;                   // { id, x, y } of a touch that began outside play
+let score, slaps, crowd, fish, effects;
 let customers, vacated, arriveIn; // who's waiting, spots just left as { x, left }, seconds to the next extra arrival
 let clock, spawnIn, reload, freeze, overTime, hasThrown;
 let blockedFor, clearFor;         // crowd relief: seconds without / with a clear shot
@@ -876,7 +887,9 @@ function renderPlay() {
   if (fish) drawFish(fish.x, fish.y, fish.angle, fish.kind);
   drawHud();
 
-  if (!hasThrown && !drag) {
+  if (mode === 'title') {
+    if (Math.floor(clock * 2) % 2 === 0) text('TAP TO START', W / 2, 588, 2, C.yellow, 'center');
+  } else if (!hasThrown && !drag) {
     const slide = (clock % 1.4) / 1.4 * 44 * (AIM_PULL_BACK ? 1 : -1);
     disc(SLOT_X[SALMON.indexOf(customers[0].wants)], TRAY.y + 34 + slide, 7, C.yellow);
     text(AIM_PULL_BACK ? 'GRAB THEIR FISH AND PULL BACK' : 'GRAB THEIR FISH AND DRAG', W / 2, 612, 1, C.white, 'center');
@@ -910,12 +923,9 @@ function toWorld(e) {
 
 addEventListener('pointerdown', e => {
   if (e.button !== 0) return;
-  if (mode === 'over') {
-    if (overTime > GAME_OVER_LOCK) newGame();
-    return;
-  }
-  if (drag) return;                                            // one thumb only
   const p = toWorld(e);
+  tap = mode === 'play' ? null : { id: e.pointerId, ...p };
+  if (tap || drag) return;                                     // one thumb only
   if (p.y < TRAY.y - SLOT_GRAB_PAD || p.y > TRAY.y + TRAY.h + SLOT_GRAB_PAD) return;
   const slot = SLOT_X.findIndex(x => Math.abs(p.x - x) <= SLOT_W / 2);
   if (slot < 0) return;
@@ -925,6 +935,12 @@ addEventListener('pointermove', e => {
   if (drag && e.pointerId === drag.id) Object.assign(drag, toWorld(e));
 });
 addEventListener('pointerup', e => {
+  if (tap && e.pointerId === tap.id) {
+    const p = toWorld(e);
+    if (Math.hypot(p.x - tap.x, p.y - tap.y) > TAP_SLOP) return;
+    if (mode === 'title' || (mode === 'over' && overTime > GAME_OVER_LOCK)) newGame();
+    return;
+  }
   if (!drag || e.pointerId !== drag.id) return;
   Object.assign(drag, toWorld(e));
   const aim = aimAngle(), kind = drag.kind;
@@ -936,7 +952,10 @@ addEventListener('blur', () => { drag = null; });
 
 // Block scroll, pull-to-refresh, pinch zoom, double-tap zoom and long-press menus
 for (const type of ['touchstart', 'touchmove', 'touchend', 'gesturestart', 'gesturechange', 'dblclick', 'contextmenu'])
-  document.addEventListener(type, e => e.preventDefault(), { passive: false });
+  document.addEventListener(type, e => {
+    if (tap && (type === 'touchstart' || type === 'touchend')) return;   // let taps through: they turn on the sound
+    e.preventDefault();
+  }, { passive: false });
 
 // ===========================================================================
 // SCALING AND MAIN LOOP
@@ -961,6 +980,7 @@ function loop(now) {
 
 fit();
 newGame();
+mode = 'title';
 const artWait = new Promise(done => setTimeout(done, 4000));   // on a bad connection, start anyway
 Promise.race([loadArt(), artWait]).then(() => requestAnimationFrame(now => { last = now; loop(now); }));
 </script>
