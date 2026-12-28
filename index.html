@@ -24,7 +24,7 @@
 'use strict';
 
 // Shown on the start and game over screens. Raise the last number for each version put online.
-const VERSION = '0.1.15';
+const VERSION = '0.1.16';
 
 // ===========================================================================
 // TUNING. Distances are logical pixels (the world is W x H), times are seconds.
@@ -93,6 +93,8 @@ let SNOW_PACE = 1;              // and in full snow
 const WEATHER_GAP_MIN = 25, WEATHER_GAP_MAX = 60;   // dry seconds between spells
 const WEATHER_LENGTH_MIN = 10, WEATHER_LENGTH_MAX = 20;
 const WEATHER_FADE = 2;           // seconds to build up and to die away
+const GLINTS = 16;                // sparkles on the water in dry weather
+const WATER = { top: 61, bottom: 68 };              // the strip of bay they appear on
 const SNOW_FLAKES = 240, SNOW_PATCHES = 12;
 const SNOW_SPEED = 120, SNOW_DRIFT = 28;           // falling, and blowing to the right
 const RAIN_DROPS = 80, RAIN_SPLASHES = 26;
@@ -318,8 +320,8 @@ const ART = {
   passerby:    { w: 24, h: 32, frames: 4, ax: 12, ay: 28 },    // walk, walk, slapped, slapped
   customer:    { w: 24, h: 32, frames: 7, ax: 12, ay: 28 },    // wave, wave, holding, storm off x2, slapped x2
   // Scanned drawings: any size of picture, drawn this wide in logical pixels. ax and ay are fractions of the picture.
-  'thrower-neutral':   { wide: 33, ax: 0.5, ay: 1 },
-  'thrower-ready':     { wide: 34, ax: 0.5, ay: 1 },
+  'thrower-neutral':   { wide: 36, ax: 0.5, ay: 1 },
+  'thrower-ready':     { wide: 37, ax: 0.5, ay: 1 },
   'fish-king':         { wide: 48, ax: 0.5, ay: 0.5 },
   'fish-king-special': { wide: 48, ax: 0.5, ay: 0.5 },
   'fish-coho':         { wide: 43, ax: 0.5, ay: 0.5 },
@@ -624,7 +626,7 @@ function drawThrowerFigure(x, y, frame) {
 // held: the salmon in hand, if any
 function drawThrower(aim, held) {
   drawThrowerFigure(THROWER_X, THROWER_Y, held ? 1 : 0);
-  const lift = aim === null ? 8 : 6 + 14 * Math.cos(aim);      // held high enough to see the thrower's face; the throw doesn't change
+  const lift = aim === null ? 13 : 11 + 14 * Math.cos(aim);     // held high enough to see the thrower's face; the throw doesn't change
   if (held) drawFish(FISH_HOME.x, FISH_HOME.y - lift, aim === null ? 0 : aim - Math.PI / 2, looks(held), 1, aim < 0);
 }
 
@@ -715,6 +717,18 @@ function drawStall(side, y, h, color) {
 // Rain and snow are worked out from the clock, so there are no drops to keep track of.
 // wet runs from 0 (dry) to 1 (full rain or snow).
 const scatter = (i, salt) => { const v = Math.sin(i * 127.1 + salt * 311.7) * 43758.5453; return v - Math.floor(v); };
+
+// Each glint swells and fades in one spot, then turns up somewhere else
+function drawGlimmer(sun, time) {
+  for (let i = 0; i < GLINTS; i++) {
+    const t = time * (0.45 + scatter(i, 11) * 0.35) + scatter(i, 12), n = Math.floor(t), k = Math.sin((t - n) * Math.PI);
+    if (k < 0.35) continue;
+    const x = scatter(i, n + 13) * W, y = WATER.top + scatter(i, n + 17) * (WATER.bottom - WATER.top - 2), w = 2 + 10 * k * scatter(i, 14);
+    g.globalAlpha = sun * k * 0.85;
+    rect(x - w / 2, y, w, 2, i % 3 ? '#fff6d8' : '#ffd98a');
+  }
+  g.globalAlpha = 1;
+}
 
 function drawWetGround(wet, time) {
   g.globalAlpha = wet * 0.8;
@@ -1168,6 +1182,7 @@ function update(dt) {
 function renderPlay() {
   show(sprites.background || floorLayer);
   const { wet } = weather, snowing = weather.kind === 'snow';
+  if (wet < 1) drawGlimmer(1 - wet, clock);
   if (wet > 0) { if (snowing) drawSnowyGround(wet); else drawWetGround(wet, clock); }
   [...customers, ...crowd].sort((a, b) => a.y - b.y).forEach(p => p.wants ? drawCustomer(p, clock, null) : drawPasserby(p));
   showChunky();
