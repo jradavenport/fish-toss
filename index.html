@@ -24,7 +24,7 @@
 'use strict';
 
 // Shown on the start and game over screens. Raise the last number for each version put online.
-const VERSION = '0.1.20';
+const VERSION = '0.1.21';
 
 // ===========================================================================
 // TUNING. Distances are logical pixels (the world is W x H), times are seconds.
@@ -172,9 +172,9 @@ const C = {
 };
 // The salmon on offer, in slot order. Told apart by size, shape and name as well as color.
 const SALMON = [
-  { name: 'KING', art: 'fish-king', size: 1.25, back: '#1f7a5c', body: '#8fd0a8', spots: true },
-  { name: 'COHO', art: 'fish-coho', size: 1, back: C.fishBack, body: C.fish },
-  { name: 'PINK', art: 'fish-pink', size: 0.85, back: '#d1457a', body: '#ffb3cb', hump: true },
+  { name: 'KING', art: 'fish-king', word: 'word-king', size: 1.25, back: '#1f7a5c', body: '#8fd0a8', spots: true },
+  { name: 'COHO', art: 'fish-coho', word: 'word-coho', size: 1, back: C.fishBack, body: C.fish },
+  { name: 'PINK', art: 'fish-pink', word: 'word-pink', size: 0.85, back: '#d1457a', body: '#ffb3cb', hump: true },
 ];
 const KING = SALMON[0], COHO = SALMON[1];
 const CROWNED = { ...KING, art: 'fish-king-special', back: '#5b2a9d', body: '#c9a2f2' };   // a king in every way but looks
@@ -320,10 +320,17 @@ const ART = {
   // Scanned drawings: any size of picture, drawn this wide in logical pixels. ax and ay are fractions of the picture.
   'thrower-neutral':   { wide: 36, ax: 0.5, ay: 1 },
   'thrower-ready':     { wide: 37, ax: 0.5, ay: 1 },
+  'thrower-walk-1':    { wide: 28.7, ax: 0.68, ay: 1 },           // ax is under the head, so it doesn't jerk between steps
+  'thrower-walk-2':    { wide: 24.2, ax: 0.62, ay: 1 },
   'fish-king':         { wide: 48, ax: 0.5, ay: 0.5 },
   'fish-king-special': { wide: 48, ax: 0.5, ay: 0.5 },
   'fish-coho':         { wide: 43, ax: 0.5, ay: 0.5 },
   'fish-pink':         { wide: 38, ax: 0.5, ay: 0.5 },
+  'word-king':         { wide: 32, ax: 0.5, ay: 0.5 },
+  'word-coho':         { wide: 32, ax: 0.5, ay: 0.5 },
+  'word-pink':         { wide: 30, ax: 0.5, ay: 0.5 },
+  'sound-on':          { wide: 28, ax: 0.5, ay: 0.5 },
+  'sound-off':         { wide: 28, ax: 0.5, ay: 0.5 },
   slap:        { w: 32, h: 32, frames: 1, ax: 16, ay: 16 },
   boss:        { w: 96, h: 96, frames: 2, ax: 28, ay: 90 },
   background:  { w: 180, h: 320, frames: 1, ax: 0, ay: 0, anyScale: true },   // may also be 2, 3 or 4 times this size
@@ -549,6 +556,12 @@ function drawFish(x, y, angle, kind = COHO, scale = 1, flip = false) {
   rect(eye[0] - 1, eye[1] - 1, 2 * s, 2 * s, C.ink);
 }
 
+// The hand-lettered name of a salmon, centered on x with its top at y
+function drawName(kind, x, y) {
+  if (sprites[kind.word]) drawScan(kind.word, x, y + 5);
+  else text(kind.name, x, y, 1, C.ink, 'center', false);
+}
+
 // Shared stick figure. hands are [dx, dy] from the shoulder.
 function drawFigure(x, y, o) {
   const s = o.s || 1, stride = (o.frame ? 1 : 6) * s, t = 3 * s;
@@ -600,16 +613,16 @@ function drawOrder(c) {
   rect(x + 2, y, 50, 44, paper);
   poly([[c.x - 5, y + 44], [c.x + 5, y + 44], [c.x, y + 52]], paper);
   drawFish(c.x, y + 12, 0, c.wants);
-  text(c.wants.name, c.x, y + 23, 1, C.ink, 'center', false);
+  drawName(c.wants, c.x, y + 23);
   rect(x + 5, y + 36, 44, 4, C.grey);
   if (left > 0) rect(x + 5, y + 36, 44 * left, 4, late ? C.red : C.green);
 }
 
 // frame: 0 empty-handed, 1 holding a fish up, 2 and 3 walking out
 function drawThrowerFigure(x, y, frame) {
-  const pose = frame === 1 ? 'thrower-ready' : 'thrower-neutral';
+  const pose = ['thrower-neutral', 'thrower-ready', 'thrower-walk-1', 'thrower-walk-2'][frame];
   if (sprites[pose]) {
-    drawScan(pose, x, y + (frame === 3 ? -1 : 2), [0, 0, -0.05, 0.05][frame]);   // walking out is a waddle
+    drawScan(pose, x, y + 2);
     return;
   }
   const reach = [[8, 12], [4, -18], [3, 14], [3, 14]][frame];
@@ -632,7 +645,7 @@ function drawThrower(aim, held) {
 function drawTray(taken) {
   SALMON.forEach((kind, i) => {
     if (kind !== taken) drawFish(SLOT_X[i], TRAY.y + 17, 0, looks(kind));
-    text(kind.name, SLOT_X[i], TRAY.y + 33, 1, C.ink, 'center', false);
+    drawName(kind, SLOT_X[i], TRAY.y + 33);
   });
 }
 
@@ -782,6 +795,8 @@ function drawSnow(wet, time) {
 }
 
 function drawMuteButton() {
+  const icon = muted ? 'sound-off' : 'sound-on';
+  if (sprites[icon]) { drawScan(icon, MUTE_BUTTON.x, 14); return; }
   const x = MUTE_BUTTON.x, col = muted ? '#5b647f' : C.white;
   rect(x - 10, 11, 4, 6, col);
   poly([[x - 6, 11], [x, 6], [x, 22], [x - 6, 17]], col);

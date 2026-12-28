@@ -19,6 +19,10 @@ Frames sit side by side, left to right.
 | passerby.png | 24x32 | walk 1, walk 2, slapped walk 1, slapped walk 2 |
 | customer.png | 24x32 | wave 1, wave 2, holding a fish, storm off 1, storm off 2, slapped 1, slapped 2 |
 | thrower-neutral.png, thrower-ready.png | any size | 1: feet at the bottom edge |
+| thrower-walk-1.png, thrower-walk-2.png | any size | 1: walking out at game over, feet at the bottom edge |
+| word-king.png, word-coho.png, word-pink.png | any size | 1: the names on the tray and in orders |
+| sound-on.png, sound-off.png | any size | 1: the mute button |
+| umbrella.png, eagle.png | any size | 1: not used in the game yet; the eagle faces right |
 | fish-king.png, fish-king-special.png, fish-coho.png, fish-pink.png | any size | 1, facing right (the game spins it) |
 | slap.png | 32x32 | 1 |
 | boss.png | 96x96 | point 1, point 2 |
