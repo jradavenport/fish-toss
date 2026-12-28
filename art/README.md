@@ -34,6 +34,7 @@ Frames sit side by side, left to right.
 | sound-on.png, sound-off.png | any size | 1: the mute button |
 | customer-up.png | any size | 1: waiting customer, feet at the bottom edge; marker colors below |
 | customer-walk-1.png, customer-walk-2.png | any size | 1: a customer who gave up, walking right; marker colors below |
+| coffee-up.png, coffee-walk-1.png, coffee-walk-2.png, coffee-spill.png | any size | 1: the coffee drinker, a customer or passer-by, walking left; spills when slapped; marker colors below |
 | umbrella.png, eagle.png, eagle-down.png | any size | 1: the eagle faces right, wings up and wings down |
 | cup.png | any size | 1: a coffee cup that blows across |
 | lemonade-cart.png | any size | 1: wheels at the bottom edge |
@@ -43,7 +44,8 @@ Frames sit side by side, left to right.
 | boss.png | 96x96 | point 1, point 2 |
 | background.png | 720x1280 | 1: bay and floor, behind everyone |
 | stalls.png | 720x1280 | 1: stalls, fish tray, ice counter and pig, drawn over the crowd; keep the middle transparent |
-| gameover.png | 180x320 | 1: room and door, behind the boss |
+| gameover.png | 720x1280 (or 1, 2 or 3 times 180x320) | 1: scanned room with the exit, behind the boss |
+| paper-rules.png, paper-card.png | any size | 1 each: papers that swing on the corkboard |
 
 background.png and stalls.png are sharper than the rest: 4 pixels to each chunky one.
 The game also takes them at 180x320, 360x640 or 540x960.

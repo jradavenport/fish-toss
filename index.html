@@ -28,7 +28,7 @@
 'use strict';
 
 // Shown on the start and game over screens. Raise the last number for each version put online.
-const VERSION = '0.1.33';
+const VERSION = '0.1.34';
 
 // ===========================================================================
 // TUNING. Distances are logical pixels (the world is W x H), times are seconds.
@@ -197,6 +197,7 @@ const KING = SALMON[0], COHO = SALMON[1];
 const CROWNED = { ...KING, art: 'fish-king-special', back: '#1f7a5c', body: '#a5dfb9' };   // a king in every way but looks
 const SHIRTS = [C.pink, C.purple, C.blue, C.green, C.orange, C.grey];
 const CUSTOMER_SHIRTS = [C.yellow, C.green, C.pink, C.purple, C.white, C.waterLight, C.red];   // no blue, orange or tan: too close to the jeans or some skin tones
+const COFFEE_CUSTOMERS = 0.5, COFFEE_PASSERSBY = 0.2;         // how many of each are the coffee drinker
 const CUSTOMER_PANTS = ['#4a78b8', '#5a6690', '#8d99ae', '#7d8a45', '#8c4468'];                        // jeans, navy, grey, olive, plum
 const CUSTOMER_SHOES = ['#43c69f', C.red, C.white, C.yellow, '#ff8c2e', C.pink];
 const SKINS = ['#f6cfae', '#d9a072', '#a86b43', '#6f4429'];
@@ -354,6 +355,10 @@ const ART = {
   'customer-up':       { wide: 29.5, ax: 0.44, ay: 1 },           // in the marker colors below; ax is the middle of the body
   'customer-walk-1':   { wide: 35.7, ax: 0.393, ay: 1 },
   'customer-walk-2':   { wide: 27.1, ax: 0.384, ay: 1 },
+  'coffee-up':         { wide: 23.5, ax: 0.518, ay: 1 },          // the coffee drinker: same marker colors, but drawn walking left
+  'coffee-walk-1':     { wide: 25.8, ax: 0.565, ay: 1 },
+  'coffee-walk-2':     { wide: 24.1, ax: 0.61, ay: 1 },
+  'coffee-spill':      { wide: 27.3, ax: 0.72, ay: 1 },
   'lemonade-man-1':    { wide: 29.6, ax: 0.657, ay: 1 },           // ax is under the head; drawn walking left
   'lemonade-man-2':    { wide: 21.6, ax: 0.589, ay: 1 },
   'lemonade-cart':     { wide: 54.4, ax: 0, ay: 1 },
@@ -397,11 +402,13 @@ const ART = {
   shout:               { wide: 30, ax: 0.5, ay: 0.5 },            // ! ? !
   'sound-on':          { wide: 28, ax: 0.5, ay: 0.5 },
   'sound-off':         { wide: 28, ax: 0.5, ay: 0.5 },
+  'paper-rules':       { wide: 48, ax: 0.348, ay: 0.166 },        // on the game over corkboard; ax and ay are the tip of the pin
+  'paper-card':        { wide: 51, ax: 0.595, ay: 0.204 },
   slap:        { w: 32, h: 32, frames: 1, ax: 16, ay: 16 },
   boss:        { w: 96, h: 96, frames: 2, ax: 28, ay: 90 },
   background:  { w: 180, h: 320, frames: 1, ax: 0, ay: 0, anyScale: true },   // may also be 2, 3 or 4 times this size
   stalls:      { w: 180, h: 320, frames: 1, ax: 0, ay: 0, anyScale: true },   // the same; drawn over the crowd
-  gameover:    { w: 180, h: 320, frames: 1, ax: 0, ay: 0 },
+  gameover:    { w: 180, h: 320, frames: 1, ax: 0, ay: 0, anyScale: true },   // the same; the room with the exit
 };
 const sprites = {};               // name -> image, once loaded
 let artDone = 0;                  // how many pictures have arrived, or failed to
@@ -728,8 +735,15 @@ function drawFigure(x, y, o) {
   rect(x + 2 * s + look, head - s, 2 * s, 2 * s, C.ink);
 }
 
+const coffeeArt = () => ['coffee-up', 'coffee-walk-1', 'coffee-walk-2', 'coffee-spill'].every(n => sprites[n]);
 function drawPasserby(p) {
   const frame = Math.floor(p.walked / 11) % 2, flip = p.dir < 0;
+  if (p.coffee && coffeeArt()) {                               // spills it when slapped
+    const spill = p.stun > 0, right = p.dir > 0;
+    drawScan(spill ? 'coffee-spill' : `coffee-walk-${frame + 1}`, p.x, p.y - (spill ? frame * 1.5 : 0), right ? Math.PI : 0, right, 1, null,
+      { ...p, skin: p.slapped || p.fedUp ? C.red : p.skin });
+    return;
+  }
   if (p.fedUp && sprites['customer-walk-1'] && sprites['customer-walk-2']) {
     drawScan(`customer-walk-${frame + 1}`, p.x, p.y, flip ? Math.PI : 0, flip, 1, null, { ...p, skin: C.red });
     return;
@@ -747,9 +761,10 @@ function drawPasserby(p) {
 // served: the salmon they just caught, if any
 function drawCustomer(c, time, served) {
   const wave = Math.floor(time * 4) % 2, up = served || wave;
-  if (sprites['customer-up']) {                                // bounces and sways to get attention
+  const who = c.coffee && coffeeArt() ? 'coffee-up' : 'customer-up';
+  if (sprites[who]) {                                // bounces and sways to get attention
     const sway = served ? 0 : Math.sin(time * 9 + c.x) * 0.05;
-    drawScan('customer-up', c.x, c.y - (served ? 0 : Math.abs(Math.sin(time * 9 + c.x)) * 2.5), sway, false, 1, null, c);
+    drawScan(who, c.x, c.y - (served ? 0 : Math.abs(Math.sin(time * 9 + c.x)) * 2.5), sway, false, 1, null, c);
   } else if (!drawSprite('customer', served ? 2 : wave, c.x, c.y, { colors: { skin: c.skin, hair: c.hair } })) {
     drawFigure(c.x, c.y, {
       shirt: c.shirt, hair: c.hair, skin: c.skin, pants: c.pants,
@@ -777,10 +792,10 @@ function drawOrder(c) {
 }
 
 // frame: 0 empty-handed, 1 holding a fish up, 2 and 3 walking out
-function drawThrowerFigure(x, y, frame) {
+function drawThrowerFigure(x, y, frame, size = 1) {
   const pose = ['thrower-neutral', 'thrower-ready', 'thrower-walk-1', 'thrower-walk-2', 'thrower-walk-mid'][frame];
   if (sprites[pose]) {
-    drawScan(pose, x, y + 2);
+    drawScan(pose, x, y + 2, 0, false, size);
     return;
   }
   const reach = [[8, 12], [4, -18], [3, 14], [3, 14], [3, 14]][frame];
@@ -1039,7 +1054,7 @@ const SWEARS = ['swear-at', 'swear-hash', 'swear-and', 'swear-dollar'];
 // speech bubble that rants through the symbols from a customer who gave up
 function drawGrumble(p) {
   const bob = Math.floor(p.walked / 11) % 2 * 2;
-  if (p.stun > 0 && sprites.shout) { drawScan('shout', p.x, p.y - 65 - bob); return; }
+  if (p.stun > 0 && sprites.shout) { drawScan('shout', p.x, p.y - (p.coffee ? 73 : 65) - bob); return; }
   if (!(p.stun > 0) && sprites[p.bubble] && sprites.shout && SWEARS.every(s => sprites[s])) {
     const y = p.y - 97 - bob, beat = Math.floor(p.walked / 44);
     drawScan(p.bubble, p.x, y, 0, false, 0.8);
@@ -1173,7 +1188,7 @@ function addCustomer() {
   if (!spots.length) return;
   if (!customers.length) blockedFor = clearFor = 0;
   customers.push({
-    x: pick(spots), y: CUSTOMER_Y + (CUSTOMER_Y_NEAR - CUSTOMER_Y) * Math.random() ** CUSTOMER_BACK_BIAS, skin: pick(SKINS), hair: pick(HAIRS), shirt: pick(CUSTOMER_SHIRTS), pants: pick(CUSTOMER_PANTS), shoes: pick(CUSTOMER_SHOES), bubble: pick(BUBBLES), wants: pick(SALMON), patience: CUSTOMER_PATIENCE,
+    x: pick(spots), y: CUSTOMER_Y + (CUSTOMER_Y_NEAR - CUSTOMER_Y) * Math.random() ** CUSTOMER_BACK_BIAS, skin: pick(SKINS), hair: pick(HAIRS), shirt: pick(CUSTOMER_SHIRTS), pants: pick(CUSTOMER_PANTS), shoes: pick(CUSTOMER_SHOES), bubble: pick(BUBBLES), coffee: Math.random() < COFFEE_CUSTOMERS, wants: pick(SALMON), patience: CUSTOMER_PATIENCE,
   });
   arriveIn = rand(EXTRA_ARRIVAL_MIN, EXTRA_ARRIVAL_MAX);
 }
@@ -1190,7 +1205,7 @@ function customerLeaves(c) {
   const ahead = COMPLAIN_ROWS.filter(y => y >= c.y + COMPLAIN_STEP).slice(0, 2);
   crowd.push({
     x: c.x, y: c.y, row: pickRow(ahead), dir: pick([-1, 1]), speed: FED_UP_SPEED, walked: 0,
-    slapped: false, stun: 0, fedUp: true, bubble: c.bubble, complain: COMPLAIN_TIME, shirt: c.shirt, pants: c.pants, shoes: c.shoes, skin: c.skin, hair: c.hair,
+    slapped: false, stun: 0, fedUp: true, bubble: c.bubble, coffee: c.coffee, complain: COMPLAIN_TIME, shirt: c.shirt, pants: c.pants, shoes: c.shoes, skin: c.skin, hair: c.hair,
   });
   removeCustomer(c);
   sound.customerLeaves();
@@ -1271,6 +1286,7 @@ function spawnPasserby() {
   crowd.push({
     x, y: row, row, dir, speed: rand(CROWD_SPEED_MIN, CROWD_SPEED_MAX), walked: 0, slapped: false, stun: 0,
     shirt: pick(SHIRTS), skin: pick(SKINS), hair: pick(HAIRS),
+    ...(Math.random() < COFFEE_PASSERSBY && { coffee: true, pants: pick(CUSTOMER_PANTS), shoes: pick(CUSTOMER_SHOES) }),
   });
 }
 
@@ -1545,9 +1561,13 @@ function renderPlay() {
 
 function renderOver() {
   show(sprites.gameover || overLayer);
-  const x = 176 + overTime * 40;                               // the thrower trudges out
-  if (x < DOOR_X) drawThrowerFigure(x, OVER_FLOOR_Y + 14, [2, 4, 3, 4][Math.floor(overTime * 6) % 4]);
-  drawBoss(84, OVER_FLOOR_Y + 24, overTime);
+  if (sprites.gameover) {                                      // papers swing on their pins in the draft from the door
+    if (sprites['paper-rules']) drawScan('paper-rules', 151, 299, Math.sin(overTime * 2.1) * 0.06);
+    if (sprites['paper-card']) drawScan('paper-card', 210, 304, Math.sin(overTime * 2.7 + 1) * 0.07);
+  }
+  const x = 190 + overTime * 40;                               // the thrower trudges out
+  if (x < DOOR_X) drawThrowerFigure(x, OVER_FLOOR_Y + 14, [2, 4, 3, 4][Math.floor(overTime * 6) % 4], 1.55);   // sized to the door
+  drawBoss(70, OVER_FLOOR_Y + 48, overTime);                   // his arm clears the papers
   if (sprites['get-on-out']) drawScan('get-on-out', W / 2, 118);   // its arrow points at the door
   else text('GAME OVER', W / 2, 60, 4, C.red, 'center');
   if (sprites['word-score'] && digitsOf(score).every(d => sprites[d])) {
