@@ -24,7 +24,7 @@
 'use strict';
 
 // Shown on the start and game over screens. Raise the last number for each version put online.
-const VERSION = '0.1.16';
+const VERSION = '0.1.17';
 
 // ===========================================================================
 // TUNING. Distances are logical pixels (the world is W x H), times are seconds.
@@ -242,26 +242,18 @@ function toggleMute() {
 const AudioCtx = globalThis.AudioContext || globalThis.webkitAudioContext;
 let muted = false;                // resets when the page reloads
 playThroughSilentSwitch();
-let audio = null, master = null;
-function openAudio() {
-  audio = new AudioCtx({ latencyHint: 'interactive' });
-  master = audio.createGain();
-  master.gain.value = muted ? 0 : 1;
-  master.connect(audio.destination);
-}
-if (AudioCtx) openAudio();
-let soundsLoading = 0;
+const audio = AudioCtx ? new AudioCtx({ latencyHint: 'interactive' }) : null;
+const master = audio ? audio.createGain() : null;
+if (master) master.connect(audio.destination);
 const takes = {};                 // sound name -> decoded recordings
 
 async function loadSound(name, file) {
-  soundsLoading++;
   try {
     const res = await fetch('sounds/' + file);
     if (!res.ok) throw new Error(res.status);
     const data = await audio.decodeAudioData(await res.arrayBuffer());
     (takes[name] ||= []).push(data);
   } catch (err) { console.warn(`sounds/${file} didn't load, so it will be silent.`, err); }
-  soundsLoading--;
 }
 if (audio) for (const name in SOUND_FILES) SOUND_FILES[name].forEach(file => loadSound(name, file));
 
@@ -275,9 +267,17 @@ function play(name) {
 
 // Phones keep sound off until the player touches the screen. On iPhones a tap counts but a drag
 // doesn't, and throwing is a drag, so the game opens with a tap-to-start screen.
-function wakeAudio() {
+function wakeAudio(e) {
   playThroughSilentSwitch(true);
-  if (!audio || audio.state === 'running') return;
+  if (!audio) return;
+  if (nudgeWanted && (e?.type === 'touchend' || e?.type === 'click')) {   // the parts of a tap that may turn sound on
+    nudgeWanted = false; soundNudges++;
+    runningSince = null; soundBehind = 0; wasAway = false;
+    audio.suspend().catch(() => {});
+    audio.resume().catch(() => {});
+    return;
+  }
+  if (audio.state === 'running') return;
   audio.resume().catch(() => {});
   const silence = audio.createBufferSource();                  // older iPhones also need a sound started by the tap
   silence.buffer = audio.createBuffer(1, 1, audio.sampleRate);
@@ -286,29 +286,26 @@ function wakeAudio() {
 }
 for (const type of ['pointerdown', 'pointerup', 'touchend', 'click']) addEventListener(type, wakeAudio);
 
-// Phones can stall the sound for a moment (a call, another app, a busy phone), after which it may play
-// late. The sound's own clock then falls behind the real one, so watch for that, and start afresh on the
-// tap that begins the next game.
+// Phones can stall the sound for a moment (a call, another app, a busy phone), after which it may play late,
+// or say it's running but stay silent. A stall leaves the sound's own clock behind the real one. After one, or
+// after a visit to another app, the next tap briefly pauses and resumes the sound to clear it.
 const SOUND_BEHIND = 0.1;         // seconds
-let bestOffset = Infinity, soundBehind = 0, soundRestarts = 0;
+const SOUND_SETTLE = 1;           // the clock can start unevenly, so don't judge it for this long
+let runningSince = null, bestOffset = Infinity, soundBehind = 0, wasAway = false, nudgeWanted = false, soundNudges = 0;
 function checkSoundClock() {
-  if (!audio || audio.state !== 'running') return;
-  const offset = performance.now() / 1000 - audio.currentTime;
+  if (!audio || audio.state !== 'running') { runningSince = null; return; }
+  const now = performance.now() / 1000, offset = now - audio.currentTime;
+  if (runningSince === null) { runningSince = now; bestOffset = Infinity; soundBehind = 0; }
+  if (now - runningSince < SOUND_SETTLE) return;
   bestOffset = Math.min(bestOffset, offset);
   soundBehind = offset - bestOffset;
 }
-function freshenAudio() {
-  if (!audio || soundsLoading || soundBehind < SOUND_BEHIND) return;
-  audio.close().catch(() => {});
-  openAudio();
-  bestOffset = Infinity; soundBehind = 0; soundRestarts++;
-  wakeAudio();
-}
+const nudgeIfNeeded = () => { nudgeWanted = wasAway || soundBehind >= SOUND_BEHIND; };   // call when the player taps
 function soundInfo() {
   const ms = v => v === undefined ? '-' : Math.round(v * 1000);
-  return audio ? `SOUND OUT ${ms(audio.outputLatency)}  BEHIND ${ms(soundBehind)}  RESTARTS ${soundRestarts}` : 'NO SOUND';
+  return audio ? `SOUND OUT ${ms(audio.outputLatency)}  BEHIND ${ms(soundBehind)}  NUDGES ${soundNudges}` : 'NO SOUND';
 }
-document.addEventListener('visibilitychange', () => { if (!document.hidden) wakeAudio(); });   // back from another app
+document.addEventListener('visibilitychange', () => { if (document.hidden) wasAway = true; else wakeAudio(); });   // back from another app
 
 // ===========================================================================
 // SPRITES. PNG files in art/, one art pixel per image pixel; see art/README.md.
@@ -1270,7 +1267,7 @@ addEventListener('pointerup', e => {
   if (tap && e.pointerId === tap.id) {
     const p = toWorld(e);
     if (Math.hypot(p.x - tap.x, p.y - tap.y) > TAP_SLOP) return;
-    if (mode === 'title' || (mode === 'over' && overTime > GAME_OVER_LOCK)) { freshenAudio(); newGame(); }
+    if (mode === 'title' || (mode === 'over' && overTime > GAME_OVER_LOCK)) { nudgeIfNeeded(); newGame(); }
     return;
   }
   if (!drag || e.pointerId !== drag.id) return;
@@ -1281,6 +1278,7 @@ addEventListener('pointerup', e => {
   const aim = aimAngle(), { kind, fromTray } = drag, reach = throwReach();
   const tapped = Math.hypot(drag.x - drag.x0, drag.y - drag.y0) < MIN_DRAG;
   drag = null;
+  if (tapped) nudgeIfNeeded();
   if (fromTray && tapped) queued = kind;                       // even while the last fish is still in the air
   if (aim === null || !fishReady()) return;
   if (queued === kind) queued = null;
