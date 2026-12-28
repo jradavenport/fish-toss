@@ -24,7 +24,7 @@
 'use strict';
 
 // Shown on the start and game over screens. Raise the last number for each version put online.
-const VERSION = '0.1.18';
+const VERSION = '0.1.19';
 
 // ===========================================================================
 // TUNING. Distances are logical pixels (the world is W x H), times are seconds.
@@ -95,6 +95,7 @@ const WEATHER_LENGTH_MIN = 10, WEATHER_LENGTH_MAX = 20;
 const WEATHER_FADE = 2;           // seconds to build up and to die away
 const GLINTS = 16;                // sparkles on the water in dry weather
 const WATER = { top: 61, bottom: 68 };              // the strip of bay they appear on
+const FOG_BOTTOM = 70;            // rain and snow clouds cover the view from the top down to here, the water's edge
 const SNOW_FLAKES = 240, SNOW_PATCHES = 12;
 const SNOW_SPEED = 120, SNOW_DRIFT = 28;           // falling, and blowing to the right
 const RAIN_DROPS = 80, RAIN_SPLASHES = 26;
@@ -729,7 +730,7 @@ function drawGlimmer(sun, time) {
 
 function drawWetGround(wet, time) {
   g.globalAlpha = wet * 0.8;
-  rect(0, 28, W, 20, '#76808f');                               // clouds over the bay
+  rect(0, 28, W, FOG_BOTTOM - 28, '#76808f');                              // clouds over the bay
   g.globalAlpha = wet * 0.22;
   rect(0, 28, W, H - 28, C.ink);
   g.globalAlpha = 1;
@@ -754,7 +755,7 @@ function drawRain(wet, time) {
 
 function drawSnowyGround(wet) {
   g.globalAlpha = wet * 0.85;
-  rect(0, 28, W, 20, '#a9b3c2');                               // pale clouds over the bay
+  rect(0, 28, W, FOG_BOTTOM - 28, '#a9b3c2');                              // pale clouds over the bay
   g.globalAlpha = wet * 0.14;
   rect(0, 28, W, H - 28, C.white);
   g.globalAlpha = 0.75;
