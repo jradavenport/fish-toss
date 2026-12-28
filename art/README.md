@@ -4,7 +4,7 @@ Open a PNG, draw over it, and save it with the same name and the same canvas siz
 To see your changes, double-click `play.command` in the game folder, then refresh the page after each save.
 (Opening index.html directly works, but with no sound and everyone in the same colors.)
 
-- Never resize the image. One pixel here is one chunky pixel in the game.
+- Never resize the image. One pixel here is one chunky pixel in the game, except in background.png and stalls.png.
 - Use the hard pencil, and keep the background transparent.
 - Keep feet on the same row in every frame, or people will bob up and down.
 - Draw walkers facing right. The game flips them to walk left.
@@ -22,9 +22,12 @@ Frames sit side by side, left to right.
 | fish-king.png, fish-coho.png, fish-pink.png | 32x16 | 1, facing right (the game spins it) |
 | slap.png | 32x32 | 1 |
 | boss.png | 96x96 | point 1, point 2 |
-| background.png | 180x320 | 1: bay, floor and fish tray, behind everyone |
-| stalls.png | 180x320 | 1: drawn over the crowd; keep the middle transparent |
+| background.png | 720x1280 | 1: bay and floor, behind everyone |
+| stalls.png | 720x1280 | 1: stalls, fish tray, ice counter and pig, drawn over the crowd; keep the middle transparent |
 | gameover.png | 180x320 | 1: room and door, behind the boss |
+
+background.png and stalls.png are sharper than the rest: 4 pixels to each chunky one.
+The game also takes them at 180x320, 360x640 or 540x960.
 
 For people, the feet go on row 28, counting from 0 at the top, and the body is centered on column 12.
 Don't draw the fish in the thrower's or customer's hands. The game adds it.

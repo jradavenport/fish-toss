@@ -24,7 +24,7 @@
 'use strict';
 
 // Shown on the start and game over screens. Raise the last number for each version put online.
-const VERSION = '0.1.13';
+const VERSION = '0.1.14';
 
 // ===========================================================================
 // TUNING. Distances are logical pixels (the world is W x H), times are seconds.
@@ -321,8 +321,8 @@ const ART = {
   'fish-pink': { w: 32, h: 16, frames: 1, ax: 16, ay: 8 },
   slap:        { w: 32, h: 32, frames: 1, ax: 16, ay: 16 },
   boss:        { w: 96, h: 96, frames: 2, ax: 28, ay: 90 },
-  background:  { w: 180, h: 320, frames: 1, ax: 0, ay: 0 },
-  stalls:      { w: 180, h: 320, frames: 1, ax: 0, ay: 0 },    // drawn over the crowd
+  background:  { w: 180, h: 320, frames: 1, ax: 0, ay: 0, anyScale: true },   // may also be 2, 3 or 4 times this size
+  stalls:      { w: 180, h: 320, frames: 1, ax: 0, ay: 0, anyScale: true },   // the same; drawn over the crowd
   gameover:    { w: 180, h: 320, frames: 1, ax: 0, ay: 0 },
 };
 const sprites = {};               // name -> image, once loaded
@@ -341,7 +341,8 @@ function loadArt() {
   return Promise.all(Object.entries(ART).map(([name, a]) => new Promise(done => {
     const img = new Image();
     img.onload = () => {
-      if (img.width === a.w * a.frames && img.height === a.h) sprites[name] = img;
+      const times = a.anyScale ? img.width / a.w : 1;
+      if ([1, 2, 3, 4].includes(times) && img.width === a.w * a.frames * times && img.height === a.h * times) sprites[name] = img;
       else console.warn(`art/${name}.png is ${img.width}x${img.height} but should be ${a.w * a.frames}x${a.h}; not using it.`);
       done();
     };
@@ -392,11 +393,21 @@ function drawSprite(name, frame, x, y, { flip = false, colors = null } = {}) {
 // Every helper takes logical coordinates and fills whole art pixels.
 // ===========================================================================
 const AW = W / PIXEL, AH = H / PIXEL;
-const canvas = document.getElementById('game');
-canvas.width = AW; canvas.height = AH;
-const screen2d = canvas.getContext('2d');
+const canvas = document.getElementById('game');            // as sharp as the screen, for detailed backgrounds
+const display = canvas.getContext('2d');
+const chunky = document.createElement('canvas');             // people, fish and text are drawn here, then enlarged
+chunky.width = AW; chunky.height = AH;
+const screen2d = chunky.getContext('2d');
 screen2d.imageSmoothingEnabled = false;
 let g = screen2d;                 // current target; swapped while baking backgrounds
+
+// Puts a picture on the display. Only pictures with more detail than the chunky pixels are smoothed.
+function show(img) {
+  display.imageSmoothingEnabled = img.width > AW;
+  display.imageSmoothingQuality = 'high';
+  display.drawImage(img, 0, 0, canvas.width, canvas.height);
+}
+function showChunky() { show(chunky); screen2d.clearRect(0, 0, AW, AH); }
 
 const art = v => Math.round(v / PIXEL);
 
@@ -1132,11 +1143,12 @@ function update(dt) {
 // RENDER
 // ===========================================================================
 function renderPlay() {
-  g.drawImage(sprites.background || floorLayer, 0, 0);
+  show(sprites.background || floorLayer);
   const { wet } = weather, snowing = weather.kind === 'snow';
   if (wet > 0) { if (snowing) drawSnowyGround(wet); else drawWetGround(wet, clock); }
   [...customers, ...crowd].sort((a, b) => a.y - b.y).forEach(p => p.wants ? drawCustomer(p, clock, null) : drawPasserby(p));
-  g.drawImage(sprites.stalls || stallLayer, 0, 0);
+  showChunky();
+  show(sprites.stalls || stallLayer);
 
   const held = drag && fishReady() ? drag.kind : queued;
   const aim = drag && fishReady() ? aimAngle() : null;
@@ -1158,7 +1170,7 @@ function renderPlay() {
     if (queued) disc(W / 2 + 70, FISH_HOME.y + slide, 7, C.yellow);    // on open floor: a drag from the tray would grab that fish
     else disc(SLOT_X[SALMON.indexOf(customers[0].wants)], TRAY.y + 34 + slide, 7, C.yellow);
     const how = { both: 'DRAG THEIR FISH FORWARD OR BACK', toward: 'DRAG THEIR FISH TOWARD THEM', back: 'GRAB THEIR FISH AND PULL BACK' };
-    text(queued ? 'NOW DRAG ANYWHERE TO THROW' : how[AIM_STYLE], W / 2, 612, 1, C.white, 'center');
+    text(queued ? 'NOW DRAG ANYWHERE TO THROW' : how[AIM_STYLE], W / 2, 580, 1, C.white, 'center');
   }
 }
 
@@ -1184,6 +1196,7 @@ function render() {
   if (mode === 'over') renderOver(); else renderPlay();
   if (mode !== 'play') drawVersion();
   drawMuteButton();
+  showChunky();
   const shake = freeze > 0 ? (Math.floor(freeze * 40) % 2 ? 2 : -2) : 0;
   canvas.style.transform = shake ? `translateX(${shake}px)` : '';
 }
@@ -1254,6 +1267,7 @@ function fit() {
   if (k >= 1 && k < 4) k = Math.floor(k);                      // uneven pixels show at small scales
   canvas.style.width = AW * k / dpr + 'px';
   canvas.style.height = AH * k / dpr + 'px';
+  canvas.width = Math.round(AW * k); canvas.height = Math.round(AH * k);
 }
 addEventListener('resize', fit);
 
