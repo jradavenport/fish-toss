@@ -20,7 +20,9 @@ Frames sit side by side, left to right.
 | customer.png | 24x32 | wave 1, wave 2, holding a fish, storm off 1, storm off 2, slapped 1, slapped 2 |
 | thrower-neutral.png, thrower-ready.png | any size | 1: feet at the bottom edge |
 | thrower-walk-1.png, thrower-walk-mid.png, thrower-walk-2.png | any size | 1: walking out at game over, feet at the bottom edge |
-| word-king.png, word-coho.png, word-pink.png | any size | 1: the names on the tray and in orders |
+| word-king.png, word-coho.png, word-pink.png | any size | 1: the names in orders |
+| word-king-bold.png, word-coho-bold.png, word-pink-bold.png | any size | 1: thicker names for the tray |
+| dot-1.png to dot-3.png | any size | 1: white, the game colors them; for aiming, the how-to-play hint and the version number |
 | word-slap.png, pow-1.png, pow-2.png | any size | 1: the word on a hit, and the bursts behind it and the fish |
 | bubble-1.png to bubble-3.png | 60:53 | 1: speech bubbles, the bottom 10 of the 53 is the tail |
 | swear-at.png, -hash, -and, -dollar | any size | 1: what a customer who gave up says |
@@ -30,7 +32,12 @@ Frames sit side by side, left to right.
 | strike.png | any size | 1: white, the X marks at the top; the game colors and fills it |
 | get-on-out.png | any size | 1: the game over words, with an arrow to the door |
 | sound-on.png, sound-off.png | any size | 1: the mute button |
-| umbrella.png, eagle.png | any size | 1: the eagle faces right |
+| customer-up.png | any size | 1: waiting customer, feet at the bottom edge; marker colors below |
+| customer-walk-1.png, customer-walk-2.png | any size | 1: a customer who gave up, walking right; marker colors below |
+| umbrella.png, eagle.png, eagle-down.png | any size | 1: the eagle faces right, wings up and wings down |
+| cup.png | any size | 1: a coffee cup that blows across |
+| lemonade-cart.png | any size | 1: wheels at the bottom edge |
+| lemonade-man-1.png, lemonade-man-2.png | any size | 1: walking left, feet at the bottom edge; he pulls the cart |
 | fish-king.png, fish-king-special.png, fish-coho.png, fish-pink.png | any size | 1, facing right (the game spins it) |
 | slap.png | 32x32 | 1 |
 | boss.png | 96x96 | point 1, point 2 |
@@ -52,7 +59,7 @@ and export it as a single-row sheet with no gaps.
 
 ## Marker colors
 
-In passerby.png and customer.png, the game swaps these exact colors to make everyone look different.
+In passerby.png, customer.png and the customer- pictures, the game swaps these exact colors to make everyone look different.
 Any other color stays as you drew it.
 
 | Part | Main | Shading |

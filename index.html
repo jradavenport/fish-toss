@@ -24,7 +24,7 @@
 'use strict';
 
 // Shown on the start and game over screens. Raise the last number for each version put online.
-const VERSION = '0.1.27';
+const VERSION = '0.1.28';
 
 // ===========================================================================
 // TUNING. Distances are logical pixels (the world is W x H), times are seconds.
@@ -95,6 +95,9 @@ const UMBRELLA_CHANCE = 1;        // how many showers blow a lost umbrella acros
 const UMBRELLA_SPEED = 90, UMBRELLA_SPIN = 2.2;     // to the left, the way the rain slants
 const EAGLE_GAP_MIN = 20, EAGLE_GAP_MAX = 45;       // seconds between eagles gliding over the mountains, in dry weather
 const EAGLE_SPEED = 48, EAGLE_Y = 43;
+const CUP_GAP_MIN = 20, CUP_GAP_MAX = 50, CUP_SPEED = 75;      // a coffee cup blowing across, in dry weather; decoration too
+const CART_GAP_MIN = 40, CART_GAP_MAX = 80, CART_SPEED = 22;   // the lemonade cart, along the back wall behind everyone
+const CART_Y = 117;
 const WEATHER_GAP_MIN = 25, WEATHER_GAP_MAX = 60;   // dry seconds between spells
 const WEATHER_LENGTH_MIN = 10, WEATHER_LENGTH_MAX = 20;
 const WEATHER_FADE = 2;           // seconds to build up and to die away
@@ -338,10 +341,21 @@ const ART = {
   'fish-coho':         { wide: 43, ax: 0.5, ay: 0.5 },
   'fish-pink':         { wide: 38, ax: 0.5, ay: 0.5 },
   eagle:               { wide: 25, ax: 0.5, ay: 0.5 },
+  'eagle-down':        { wide: 23.6, ax: 0.517, ay: -0.255 },     // lines up the neck with the other one
   umbrella:            { wide: 42, ax: 0.5, ay: 0.5 },
+  cup:                 { wide: 15, ax: 0.5, ay: 0.5 },
+  'customer-up':       { wide: 29.5, ax: 0.44, ay: 1 },           // in the marker colors below; ax is the middle of the body
+  'customer-walk-1':   { wide: 35.7, ax: 0.393, ay: 1 },
+  'customer-walk-2':   { wide: 27.1, ax: 0.384, ay: 1 },
+  'lemonade-man-1':    { wide: 29.6, ax: 0.657, ay: 1 },           // ax is under the head; drawn walking left
+  'lemonade-man-2':    { wide: 21.6, ax: 0.589, ay: 1 },
+  'lemonade-cart':     { wide: 54.4, ax: 0, ay: 1 },
   'word-king':         { wide: 32, ax: 0.5, ay: 0.5 },
   'word-coho':         { wide: 32, ax: 0.5, ay: 0.5 },
   'word-pink':         { wide: 30, ax: 0.5, ay: 0.5 },
+  'word-king-bold':    { wide: 42, ax: 0.5, ay: 0.5 },          // for the tray
+  'word-coho-bold':    { wide: 42, ax: 0.5, ay: 0.5 },
+  'word-pink-bold':    { wide: 39.4, ax: 0.5, ay: 0.5 },
   'word-slap':         { wide: 84, ax: 0.5, ay: 0.5 },
   // White lettering, colored as it's drawn
   'word-nope':         { wide: 62, ax: 0.5, ay: 0.5 },
@@ -361,6 +375,9 @@ const ART = {
   'digit-7':           { wide: 15.8, ax: 0, ay: 0.5 },
   'digit-8':           { wide: 15.6, ax: 0, ay: 0.5 },
   'digit-9':           { wide: 14.6, ax: 0, ay: 0.5 },
+  'dot-1':             { wide: 12, ax: 0.5, ay: 0.5 },            // the dots of the ! ? !, also white
+  'dot-2':             { wide: 11, ax: 0.5, ay: 0.5 },
+  'dot-3':             { wide: 14.7, ax: 0.5, ay: 0.5 },
   'pow-1':             { wide: 132, ax: 0.5, ay: 0.5 },           // behind the word slap, and smaller behind the fish
   'pow-2':             { wide: 132, ax: 0.5, ay: 0.5 },
   'bubble-1':          { wide: 60, ax: 0.5, ay: 0 },              // the tail is the bottom 10 of its 53 height
@@ -448,6 +465,33 @@ function tinted(name, color) {
   return recolored[key] = c;
 }
 
+// A copy of a scanned person with the marker colors swapped. The edges are blends with the ink, so this goes by
+// the mix of red, green and blue rather than the exact color, and keeps how dark each pixel is.
+function dressed(name, colors) {
+  const key = [name, colors.shirt, colors.skin, colors.hair].join();
+  if (recolored[key]) return recolored[key];
+  const img = sprites[name], c = document.createElement('canvas');
+  c.width = img.width; c.height = img.height;
+  const cg = c.getContext('2d');
+  cg.drawImage(img, 0, 0);
+  try {
+    const data = cg.getImageData(0, 0, c.width, c.height), px = data.data;
+    const parts = Object.keys(MARKERS).filter(p => colors[p]).map(p => ({ from: rgb(MARKERS[p][0]), to: rgb(colors[p]) }));
+    for (let i = 0; i < px.length; i += 4) {
+      const most = Math.max(px[i], px[i + 1], px[i + 2]);
+      if (most < 50) continue;                                 // ink
+      for (const { from, to } of parts) {
+        const top = Math.max(...from);
+        if ([0, 1, 2].some(j => Math.abs(px[i + j] / most - from[j] / top) > 0.09)) continue;
+        for (let j = 0; j < 3; j++) px[i + j] = to[j] * Math.min(1, most / top);
+        break;
+      }
+    }
+    cg.putImageData(data, 0, 0);
+  } catch { /* opened as a plain file: everyone wears the marker colors */ }
+  return recolored[key] = c;
+}
+
 // Draws one frame and returns true, or returns false if that art isn't loaded
 function drawSprite(name, frame, x, y, { flip = false, colors = null } = {}) {
   if (!sprites[name]) return false;
@@ -461,8 +505,8 @@ function drawSprite(name, frame, x, y, { flip = false, colors = null } = {}) {
 
 // Draws a scanned drawing at the screen's full sharpness, on top of everything so far
 // tint: a color to multiply it by, so white paper takes that color and black ink stays black
-function drawScan(name, x, y, angle = 0, flip = false, size = 1, tint = null) {
-  const img = tint ? tinted(name, tint) : sprites[name], { ax, ay } = ART[name], wide = ART[name].wide * size;
+function drawScan(name, x, y, angle = 0, flip = false, size = 1, tint = null, colors = null) {
+  const img = colors ? dressed(name, colors) : tint ? tinted(name, tint) : sprites[name], { ax, ay } = ART[name], wide = ART[name].wide * size;
   const k = canvas.width / W, h = wide * img.height / img.width;
   if (dirty) showChunky();
   const c = Math.cos(angle) * k, n = Math.sin(angle) * k;
@@ -628,6 +672,12 @@ function drawNumber(n, x, y, size, color, centered = false) {
   return true;
 }
 
+// A hand-drawn dot about this wide, or a disc if that picture is missing
+function drawDot(name, x, y, wide, color) {
+  if (sprites[name]) drawScan(name, x, y, 0, false, wide / 12, color);
+  else disc(x, y, wide / 2, color);
+}
+
 // Yellow hand-lettered words; false if the picture isn't there
 function drawWords(name, x, y) {
   if (!sprites[name]) return false;
@@ -636,8 +686,9 @@ function drawWords(name, x, y) {
 }
 
 // The hand-lettered name of a salmon, centered on x with its top at y
-function drawName(kind, x, y) {
-  if (sprites[kind.word]) drawScan(kind.word, x, y + 5);
+function drawName(kind, x, y, bold = false) {
+  const word = bold && sprites[kind.word + '-bold'] ? kind.word + '-bold' : kind.word;
+  if (sprites[word]) drawScan(word, x, y + 5);
   else text(kind.name, x, y, 1, C.ink, 'center', false);
 }
 
@@ -661,6 +712,10 @@ function drawFigure(x, y, o) {
 
 function drawPasserby(p) {
   const frame = Math.floor(p.walked / 11) % 2, flip = p.dir < 0;
+  if (p.fedUp && sprites['customer-walk-1'] && sprites['customer-walk-2']) {
+    drawScan(`customer-walk-${frame + 1}`, p.x, p.y, flip ? Math.PI : 0, flip, 1, null, { shirt: p.shirt, hair: p.hair, skin: C.red });
+    return;
+  }
   if (p.fedUp) {
     if (drawSprite('customer', (p.slapped ? 5 : 3) + frame, p.x, p.y, { flip, colors: { hair: p.hair } })) return;
   } else if (drawSprite('passerby', (p.slapped ? 2 : 0) + frame, p.x, p.y, { flip, colors: p })) return;
@@ -674,20 +729,23 @@ function drawPasserby(p) {
 // served: the salmon they just caught, if any
 function drawCustomer(c, time, served) {
   const wave = Math.floor(time * 4) % 2, up = served || wave;
-  if (!drawSprite('customer', served ? 2 : wave, c.x, c.y, { colors: { skin: c.skin, hair: c.hair } })) {
+  if (sprites['customer-up']) {                                // bounces and sways to get attention
+    const sway = served ? 0 : Math.sin(time * 9 + c.x) * 0.05;
+    drawScan('customer-up', c.x, c.y - (served ? 0 : Math.abs(Math.sin(time * 9 + c.x)) * 2.5), sway, false, 1, null, { shirt: C.yellow, hair: c.hair, skin: c.skin });
+  } else if (!drawSprite('customer', served ? 2 : wave, c.x, c.y, { colors: { skin: c.skin, hair: c.hair } })) {
     drawFigure(c.x, c.y, {
       shirt: C.yellow, hair: c.hair, skin: c.skin, pants: C.woodDark,
       left: up ? [-11, -14] : [-13, -7], right: up ? [11, -14] : [13, -7],
     });
   }
-  if (served) drawFish(c.x, c.y - 50, 0, served);
+  if (served) drawFish(c.x, c.y - 55, 0, served);
 }
 
 // What the customer wants, with their patience running down underneath
 function drawOrder(c) {
   const left = Math.max(0, c.patience / CUSTOMER_PATIENCE), late = c.patience < PATIENCE_WARNING;
   const paper = late && Math.floor(c.patience * 5) % 2 ? C.yellow : C.white;
-  const x = c.x - 27, y = c.y - 100;
+  const x = c.x - 27, y = Math.max(28, c.y - 105);             // not up under the score
   if (sprites[c.bubble]) drawScan(c.bubble, c.x, y, 0, false, 1, paper === C.yellow ? paper : null);
   else {
     rect(x, y + 2, 54, 40, paper);
@@ -726,8 +784,8 @@ function drawThrower(aim, held) {
 // taken: the salmon the thumb has picked up, whose slot is empty
 function drawTray(taken) {
   SALMON.forEach((kind, i) => {
-    if (kind !== taken) drawFish(SLOT_X[i], TRAY.y + 17, 0, looks(kind));
-    drawName(kind, SLOT_X[i], TRAY.y + 33);
+    if (kind !== taken) drawFish(SLOT_X[i], TRAY.y + 15.5, 0, looks(kind));
+    drawName(kind, SLOT_X[i], TRAY.y + 31.5, true);
   });
 }
 
@@ -737,7 +795,7 @@ function drawAim(aim, reach) {
   const length = AIM_STUB_MIN + (AIM_STUB_MAX - AIM_STUB_MIN) * power;
   for (let i = 0; i < 4; i++) {
     const d = AIM_STUB_START + length * i / 3;
-    rect(FISH_HOME.x + Math.sin(aim) * d - 2, FISH_HOME.y - Math.cos(aim) * d - 2, 4, 4, C.yellow);
+    drawDot(`dot-${i % 3 + 1}`, FISH_HOME.x + Math.sin(aim) * d, FISH_HOME.y - Math.cos(aim) * d, 7.5, C.yellow);
   }
   if (PULL_POWER) drawLandingMarker(landingSpot(aim, reach));
 }
@@ -827,7 +885,8 @@ function drawGlimmer(sun, time) {
 function drawEagle() {
   if (!eagle || !sprites.eagle) return;
   const { x, dir, t } = eagle, tilt = Math.sin(t * 0.9) * 0.1;
-  drawScan('eagle', x, EAGLE_Y + Math.sin(t * 1.3) * 3, dir > 0 ? tilt : Math.PI - tilt, dir < 0);   // drawn facing right
+  const down = sprites['eagle-down'] && t % 3.2 < 1.6 && t % 0.4 < 0.2;      // a few flaps, then a glide
+  drawScan(down ? 'eagle-down' : 'eagle', x, EAGLE_Y + Math.sin(t * 1.3) * 3, dir > 0 ? tilt : Math.PI - tilt, dir < 0);   // drawn facing right
 }
 
 // Tumbles along in hops and gusts. Drawn under the crowd, so it never hides anyone.
@@ -835,6 +894,21 @@ function drawUmbrella() {
   if (!umbrella || umbrella.wait > 0 || !sprites.umbrella) return;
   const { x, y, t } = umbrella;
   drawScan('umbrella', x, y - Math.abs(Math.sin(t * 2.2)) * 16, 0.5 - t * UMBRELLA_SPIN + Math.sin(t * 4) * 0.35);
+}
+
+// Skitters and tumbles along the floor, under the crowd like the umbrella
+function drawCup() {
+  if (!cup || !sprites.cup) return;
+  const { x, y, dir, t } = cup;
+  drawScan('cup', x, y - Math.abs(Math.sin(t * 3.1)) * 9, dir * t * 4 + Math.sin(t * 5) * 0.4);
+}
+
+// The man and his cart are separate pictures, so only his legs change as they go. Always to the left: he pulls it, and the sign has to read right.
+function drawCart() {
+  if (!cart || !sprites['lemonade-cart'] || !sprites['lemonade-man-1'] || !sprites['lemonade-man-2']) return;
+  const { x, t } = cart, step = Math.floor(t * 2.6) % 2;
+  drawScan('lemonade-cart', x, CART_Y - 0.6 - (step ? 0.5 : 0));
+  drawScan(`lemonade-man-${step + 1}`, x + 0.9, CART_Y);
 }
 
 function drawWetGround(wet, time) {
@@ -949,7 +1023,7 @@ function drawGrumble(p) {
   const bob = Math.floor(p.walked / 11) % 2 * 2;
   if (p.stun > 0 && sprites.shout) { drawScan('shout', p.x, p.y - 65 - bob); return; }
   if (!(p.stun > 0) && sprites[p.bubble] && sprites.shout && SWEARS.every(s => sprites[s])) {
-    const y = p.y - 92 - bob, beat = Math.floor(p.walked / 44);
+    const y = p.y - 97 - bob, beat = Math.floor(p.walked / 44);
     drawScan(p.bubble, p.x, y, 0, false, 0.8);
     if (beat % 3 === 2) drawScan('shout', p.x, y + 17.5, 0, false, 0.85);
     else for (let i = 0; i < 3; i++) drawScan(SWEARS[(beat + i) % 4], p.x + (i - 1) * 13, y + 17);
@@ -1036,6 +1110,8 @@ let pace;                         // everyone's walking speed multiplier, set by
 let weather;                      // { kind, on, left, wet }: 'rain' or 'snow', seconds left in this spell, how heavy it is
 let queued = null;                // the salmon tapped to throw next, waiting in the thrower's hands
 let umbrella = null;              // { wait, t, x, y }: seconds until it blows in, seconds since, and where it is
+let cup, cupIn;                   // { x, y, dir, t } while one is blowing by, and seconds until the next
+let cart, cartIn;                 // { x, t }, the same
 let eagle, eagleIn;               // { x, dir, t } while one is gliding by, and seconds until the next
 let drag = null;                  // { id, kind, fromTray, x0, y0, x, y, aimX, aimY, fullPull } while the thumb is down
 
@@ -1053,6 +1129,8 @@ function newGame() {
   if (weather && weather.on && weather.kind === 'rain') sound.rainEnd();
   umbrella = null;
   eagle = null; eagleIn = rand(4, EAGLE_GAP_MIN);
+  cup = null; cupIn = rand(10, CUP_GAP_MIN);
+  cart = null; cartIn = rand(8, CART_GAP_MIN);
   weather = { kind: 'rain', on: false, left: rand(0, WEATHER_GAP_MAX), wet: 0 };   // the first spell may come early
   mode = 'play';
   score = strikes = 0;
@@ -1134,6 +1212,25 @@ function updateEagle(dt) {
     const dir = pick([-1, 1]);
     eagle = { x: dir > 0 ? -20 : W + 20, dir, t: 0 };
   }
+}
+
+function updateCup(dt) {
+  if (cup) {
+    cup.t += dt;
+    cup.x += cup.dir * CUP_SPEED * (1 + 0.5 * Math.sin(cup.t * 2.6)) * dt;    // gusts
+    if (cup.x < -20 || cup.x > W + 20) { cup = null; cupIn = rand(CUP_GAP_MIN, CUP_GAP_MAX); }
+  } else if (weather.wet === 0 && !weather.on && (cupIn -= dt) <= 0) {
+    const dir = pick([-1, 1]);
+    cup = { x: dir > 0 ? -15 : W + 15, y: rand(170, 420), dir, t: 0 };
+  }
+}
+
+function updateCart(dt) {
+  if (cart) {
+    cart.t += dt;
+    cart.x -= CART_SPEED * dt;
+    if (cart.x < -65) { cart = null; cartIn = rand(CART_GAP_MIN, CART_GAP_MAX); }
+  } else if ((cartIn -= dt) <= 0) cart = { x: W + 20, t: 0 };
 }
 
 function updateUmbrella(dt) {
@@ -1375,6 +1472,8 @@ function update(dt) {
   updateWeather(dt);
   updateUmbrella(dt);
   updateEagle(dt);
+  updateCup(dt);
+  updateCart(dt);
   updateRelief(dt);
   updateCrowd(dt);
   if (fish) updateFish(dt);
@@ -1392,7 +1491,9 @@ function renderPlay() {
   if (wet < 1) drawGlimmer(1 - wet, clock);
   drawEagle();
   if (wet > 0) { if (snowing) drawSnowyGround(wet); else drawWetGround(wet, clock); }
+  drawCart();
   drawUmbrella();
+  drawCup();
   [...customers, ...crowd].sort((a, b) => a.y - b.y).forEach(p => p.wants ? drawCustomer(p, clock, null) : drawPasserby(p));
   showChunky();
   show(sprites.stalls || stallLayer);
@@ -1413,11 +1514,10 @@ function renderPlay() {
     if (Math.floor(clock * 2) % 2 === 0 && !drawWords('tap-to-start', W / 2 - 9, 583)) text('TAP TO START', W / 2, 574, 2, C.yellow, 'center');
   } else if (!hasThrown && !drag) {
     const back = AIM_STYLE === 'back' || (AIM_STYLE === 'both' && clock % 2.8 >= 1.4);   // both: show each in turn
-    const slide = (clock % 1.4) / 1.4 * 44 * (back ? 1 : -1);
-    if (queued) disc(W / 2 + 70, FISH_HOME.y + slide, 7, C.yellow);    // on open floor: a drag from the tray would grab that fish
-    else disc(SLOT_X[SALMON.indexOf(customers[0].wants)], TRAY.y + 34 + slide, 7, C.yellow);
-    const how = { both: 'DRAG THEIR FISH FORWARD OR BACK', toward: 'DRAG THEIR FISH TOWARD THEM', back: 'GRAB THEIR FISH AND PULL BACK' };
-    text(queued ? 'NOW DRAG ANYWHERE TO THROW' : how[AIM_STYLE], W / 2, 580, 1, C.white, 'center');
+    const t = clock % 1.4 / 1.4, slide = 50 * (1 - (1 - t) ** 2) * (back ? 1 : -1);        // a thumb: it lands, slides, and lifts
+    const wide = 17 * Math.min(1, t / 0.12, (1 - t) / 0.12);
+    // With a fish in hand it goes on open floor, as a drag from the tray would grab that fish
+    if (wide > 1) drawDot('dot-1', queued ? W / 2 + 70 : SLOT_X[SALMON.indexOf(customers[0].wants)], (queued ? FISH_HOME.y : TRAY.y + 26) + slide, wide, C.yellow);
   }
 }
 
@@ -1439,10 +1539,26 @@ function renderOver() {
 }
 
 // Small print: the version, and any settings changed from their defaults, three to a line
+// In the hand-drawn numbers, centered, with one of the ! ? ! dots on the baseline
+function drawVersionNumber(x, y) {
+  const size = 0.55, dot = 6, parts = [...VERSION].map(d => d === '.' ? 'dot-2' : 'digit-' + d);
+  if (!parts.every(p => sprites[p])) return false;
+  const step = p => p === 'dot-2' ? dot + 0.5 : (ART[p].wide + DIGIT_GAP) * size;
+  x -= parts.reduce((sum, p) => sum + step(p), 0) / 2;
+  for (const p of parts) {
+    if (p === 'dot-2') drawDot(p, x + dot / 2, y + 2.6, dot, C.grey);
+    else drawScan(p, x, y, 0, false, size, C.grey);
+    x += step(p);
+  }
+  return true;
+}
+
 function drawVersion() {
-  const changed = settings().filter((setting, i) => setting !== defaultSettings[i]), lines = [`V${VERSION}` + (SOUND_INFO ? '  ' + soundInfo() : '')];
+  const changed = settings().filter((setting, i) => setting !== defaultSettings[i]), lines = SOUND_INFO ? [soundInfo()] : [];
   for (let i = 0; i < changed.length; i += 3) lines.push(changed.slice(i, i + 3).join('  '));
-  lines.forEach((line, i) => text(line, W / 2, 602 + i * 12, 1, C.grey, 'center'));
+  if (!drawVersionNumber(W / 2, 606)) lines.unshift(VERSION);
+  else lines.unshift('');
+  lines.forEach((line, i) => line && text(line, W / 2, 602 + i * 12, 1, C.grey, 'center'));
 }
 
 function render() {
