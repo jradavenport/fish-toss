@@ -24,7 +24,7 @@
 'use strict';
 
 // Shown on the start and game over screens. Raise the last number for each version put online.
-const VERSION = '0.1.23';
+const VERSION = '0.1.24';
 
 // ===========================================================================
 // TUNING. Distances are logical pixels (the world is W x H), times are seconds.
@@ -109,6 +109,7 @@ const RAIN_SPEED = 620;
 // Rules
 const SLAP_LIMIT = 3;
 let SLAP_EARN_BACK = 3;         // catches that earn back one slap; 0 = never
+let ANGRY_COST = 1;             // thirds of an X that a customer who gives up costs; 0 = nothing
 const CROWN_AFTER = [2, 3];         // the king wears a crown, just for fun, after this many plain ones are thrown (picked at random)
 const SLAPPED_STOP = 1.2;         // seconds a slapped passer-by stands there fuming before walking on
 const SLAP_FREEZE = 0.35;
@@ -136,6 +137,7 @@ const MUTE_BUTTON = { x: W / 2, w: 76, h: 34 };      // in the strip at the top;
 //   aim=quick             the old aiming: the ring moves faster and shows every shake
 //   drag=toward or back   allow only dragging toward the target, or only pulling back like a slingshot (normally both)
 //   earn=0 to 9           (normally 3) catches that earn back a slap; 0 = slaps are never forgiven
+//   angry=0 to 3          (normally 1) thirds of an X that each customer who gives up costs; 0 = nothing
 //   orders=5,10           scores at which the 2nd and 3rd order can appear
 //   patience=2 to 60      seconds before a customer gives up
 //   snowpace=0.3 to 2     walking speed multiplier in snow
@@ -144,7 +146,7 @@ const MUTE_BUTTON = { x: W / 2, w: 76, h: 34 };      // in the strip at the top;
 let SOUND_INFO = false;
 const settings = () => [
   `BOUNCES ${MAX_BOUNCES}`, `POWER ${+PULL_POWER}`, `AIM ${STEADY_AIM ? 'STEADY' : 'QUICK'}`, `DRAG ${AIM_STYLE.toUpperCase()}`,
-  `EARN ${SLAP_EARN_BACK}`, `ORDERS ${ORDER_SCORES.slice(1).join('-')}`, `PATIENCE ${CUSTOMER_PATIENCE}`, `SNOWPACE ${SNOW_PACE}`,
+  `EARN ${SLAP_EARN_BACK}`, `ANGRY ${ANGRY_COST}`, `ORDERS ${ORDER_SCORES.slice(1).join('-')}`, `PATIENCE ${CUSTOMER_PATIENCE}`, `SNOWPACE ${SNOW_PACE}`,
 ];
 const defaultSettings = settings();
 {
@@ -160,6 +162,7 @@ const defaultSettings = settings();
   option('aim', /^(steady|quick)$/, v => { if (v === 'quick') { STEADY_AIM = false; FULL_PULL = FULL_PUSH = 80; } });
   option('drag', /^(both|toward|back)$/, v => { AIM_STYLE = v; });
   option('earn', /^\d$/, v => { SLAP_EARN_BACK = +v; });
+  option('angry', /^[0-3]$/, v => { ANGRY_COST = +v; });
   option('orders', /^\d+,\d+$/, v => { ORDER_SCORES = [0, ...v.split(',').map(Number)]; });
   option('patience', number, v => within(v, 2, 60) && (CUSTOMER_PATIENCE = +v));
   option('soundinfo', /^[01]$/, v => { SOUND_INFO = v === '1'; });
@@ -830,7 +833,8 @@ function drawMuteButton() {
   }
 }
 
-// One slap mark. Catches clear it from the top down; the part just cleared shows green for a moment.
+// One slap mark. It fills from the bottom up and clears from the top down. For a moment, the part
+// that just cleared shows green and the part that just filled shows yellow.
 const X_TOP = 5, X_SIZE = 18;
 function drawSlapMark(x, i) {
   const band = (from, to, color) => {                          // the slice of the X between two heights, 0 top to 1 bottom
@@ -843,11 +847,11 @@ function drawSlapMark(x, i) {
     line(x + 6, a, x - 6, z, 4, color);
     g.restore();
   };
-  const gone = i >= slaps ? 1 : i === slaps - 1 && SLAP_EARN_BACK ? earned / SLAP_EARN_BACK : 0;
-  band(0, gone, '#3b4259');
-  band(gone, 1, C.red);
-  const cleared = effects.find(e => e.type === 'cleared' && e.slot === i);
-  if (cleared && cleared.to <= gone) band(cleared.from, cleared.to, C.green);
+  const part = v => 1 - Math.max(0, Math.min(1, v - i));       // height in this X where that many strikes reach
+  band(0, part(strikes), '#3b4259');
+  band(part(strikes), 1, C.red);
+  const changed = effects.find(e => e.type === 'strikes');
+  if (changed) band(part(changed.to), part(changed.from), changed.worse ? C.yellow : C.green);
 }
 
 function drawHud() {
@@ -921,7 +925,7 @@ const stallLayer = bake(() => {                                // drawn over the
 // ===========================================================================
 let mode;                         // 'title', 'play' or 'over'
 let tap = null;                   // { id, x, y } of a touch that began outside play
-let score, slaps, earned, crowd, fish, effects;
+let score, strikes, crowd, fish, effects;     // strikes: how many X's are filled, fractions included
 let customers, vacated, arriveIn; // who's waiting, spots just left as { x, left }, seconds to the next extra arrival
 let clock, spawnIn, reload, freeze, overTime, hasThrown;
 let blockedFor, clearFor;         // crowd relief: seconds without / with a clear shot
@@ -948,7 +952,7 @@ function newGame() {
   eagle = null; eagleIn = rand(4, EAGLE_GAP_MIN);
   weather = { kind: 'rain', on: false, left: rand(0, WEATHER_GAP_MAX), wet: 0 };   // the first spell may come early
   mode = 'play';
-  score = slaps = earned = 0;                                  // earned: catches so far toward losing a slap
+  score = strikes = 0;
   crowd = []; effects = []; fish = null; drag = null; queued = null;
   clock = spawnIn = reload = freeze = overTime = 0;
   hasThrown = false;
@@ -982,6 +986,8 @@ function removeCustomer(c) {
 
 // Out of patience: they walk forward into the crowd, stand there complaining, then storm off to one side
 function customerLeaves(c) {
+  if (ANGRY_COST) setStrikes(strikes + ANGRY_COST / 3);
+  if (strikes >= SLAP_LIMIT) freeze = FINAL_SLAP_FREEZE;
   const ahead = COMPLAIN_ROWS.filter(y => y >= c.y + COMPLAIN_STEP).slice(0, 2);
   crowd.push({
     x: c.x, y: c.y, row: pickRow(ahead), dir: pick([-1, 1]), speed: FED_UP_SPEED, walked: 0,
@@ -1153,14 +1159,20 @@ function touches(x, footY, box) {
 }
 
 // Catches only count while there's a slap to work off
+// Fills or clears part of the X's; the part that changed shows in another color for a moment.
+function setStrikes(to) {
+  to = Math.max(0, Math.min(SLAP_LIMIT, Math.round(to * 1e6) / 1e6));     // rounded, so three thirds make exactly one
+  if (Math.abs(to - Math.round(to)) < 1e-5) to = Math.round(to);
+  effects = effects.filter(e => e.type !== 'strikes');
+  if (to !== strikes) effects.push({ type: 'strikes', from: Math.min(to, strikes), to: Math.max(to, strikes), worse: to > strikes, t: 0, life: 0.9 });
+  strikes = to;
+}
+
 function earnBackSlap() {
-  if (!slaps || !SLAP_EARN_BACK) return;
-  effects = effects.filter(e => e.type !== 'cleared');
-  effects.push({ type: 'cleared', slot: slaps - 1, from: earned / SLAP_EARN_BACK, to: (earned + 1) / SLAP_EARN_BACK, t: 0, life: 0.9 });
-  if (++earned < SLAP_EARN_BACK) return;
-  earned = 0;
-  slaps--;
-  sound.slapForgiven();
+  if (!strikes || !SLAP_EARN_BACK) return;
+  const before = Math.ceil(strikes);
+  setStrikes(strikes - 1 / SLAP_EARN_BACK);
+  if (Math.ceil(strikes) < before) sound.slapForgiven();
 }
 
 function endFlight() {
@@ -1220,11 +1232,10 @@ function updateFish(dt) {
 
     const victim = crowd.find(p => touches(p.x, p.y, PERSON_HIT));
     if (victim) {
-      slaps++;
-      earned = 0;                                              // a part-cleared X fills back up as well
+      setStrikes(Math.ceil(strikes) + 1);                      // a part-filled X fills up as well
       victim.slapped = true;
       victim.stun = SLAPPED_STOP;
-      freeze = slaps >= SLAP_LIMIT ? FINAL_SLAP_FREEZE : SLAP_FREEZE;
+      freeze = strikes >= SLAP_LIMIT ? FINAL_SLAP_FREEZE : SLAP_FREEZE;
       effects.push({ type: 'slap', kind: fish.look, flip: fish.flip, x: fish.x, y: fish.y, angle: fish.angle, textY: victim.y - 86, t: 0, life: 0.05 });
       dropFish(Math.max(0, victim.y - fish.y));
       endFlight();
@@ -1250,7 +1261,7 @@ function update(dt) {
   if (mode === 'over') { overTime += dt; return; }
   if (freeze > 0) {
     freeze -= dt;
-    if (freeze <= 0 && slaps >= SLAP_LIMIT) {
+    if (freeze <= 0 && strikes >= SLAP_LIMIT) {
       mode = 'over';
       drag = null;
       sound.gameOver();
