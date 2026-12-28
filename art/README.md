@@ -19,10 +19,14 @@ Frames sit side by side, left to right.
 | passerby.png | 24x32 | walk 1, walk 2, slapped walk 1, slapped walk 2 |
 | customer.png | 24x32 | wave 1, wave 2, holding a fish, storm off 1, storm off 2, slapped 1, slapped 2 |
 | thrower-neutral.png, thrower-ready.png | any size | 1: feet at the bottom edge |
-| thrower-walk-1.png, thrower-walk-2.png | any size | 1: walking out at game over, feet at the bottom edge |
+| thrower-walk-1.png, thrower-walk-mid.png, thrower-walk-2.png | any size | 1: walking out at game over, feet at the bottom edge |
 | word-king.png, word-coho.png, word-pink.png | any size | 1: the names on the tray and in orders |
+| word-slap.png, pow-1.png, pow-2.png | any size | 1: the word on a hit, and the bursts behind it and the fish |
+| bubble-1.png to bubble-3.png | 60:53 | 1: speech bubbles, the bottom 10 of the 53 is the tail |
+| swear-at.png, -hash, -and, -dollar | any size | 1: what a customer who gave up says |
+| shout.png | any size | 1: ! ? ! from anyone slapped |
 | sound-on.png, sound-off.png | any size | 1: the mute button |
-| umbrella.png, eagle.png | any size | 1: not used in the game yet; the eagle faces right |
+| umbrella.png, eagle.png | any size | 1: the eagle faces right |
 | fish-king.png, fish-king-special.png, fish-coho.png, fish-pink.png | any size | 1, facing right (the game spins it) |
 | slap.png | 32x32 | 1 |
 | boss.png | 96x96 | point 1, point 2 |

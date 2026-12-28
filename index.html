@@ -24,7 +24,7 @@
 'use strict';
 
 // Shown on the start and game over screens. Raise the last number for each version put online.
-const VERSION = '0.1.24';
+const VERSION = '0.1.25';
 
 // ===========================================================================
 // TUNING. Distances are logical pixels (the world is W x H), times are seconds.
@@ -330,6 +330,7 @@ const ART = {
   'thrower-ready':     { wide: 37, ax: 0.5, ay: 1 },
   'thrower-walk-1':    { wide: 28.7, ax: 0.68, ay: 1 },           // ax is under the head, so it doesn't jerk between steps
   'thrower-walk-2':    { wide: 24.2, ax: 0.62, ay: 1 },
+  'thrower-walk-mid':  { wide: 23, ax: 0.57, ay: 1 },
   'fish-king':         { wide: 48, ax: 0.5, ay: 0.5 },
   'fish-king-special': { wide: 48, ax: 0.5, ay: 0.5 },
   'fish-coho':         { wide: 43, ax: 0.5, ay: 0.5 },
@@ -339,6 +340,17 @@ const ART = {
   'word-king':         { wide: 32, ax: 0.5, ay: 0.5 },
   'word-coho':         { wide: 32, ax: 0.5, ay: 0.5 },
   'word-pink':         { wide: 30, ax: 0.5, ay: 0.5 },
+  'word-slap':         { wide: 84, ax: 0.5, ay: 0.5 },
+  'pow-1':             { wide: 132, ax: 0.5, ay: 0.5 },           // behind the word slap, and smaller behind the fish
+  'pow-2':             { wide: 132, ax: 0.5, ay: 0.5 },
+  'bubble-1':          { wide: 60, ax: 0.5, ay: 0 },              // the tail is the bottom 10 of its 53 height
+  'bubble-2':          { wide: 60, ax: 0.5, ay: 0 },
+  'bubble-3':          { wide: 60, ax: 0.5, ay: 0 },
+  'swear-at':          { wide: 12, ax: 0.5, ay: 0.5 },
+  'swear-hash':        { wide: 11.5, ax: 0.5, ay: 0.5 },
+  'swear-and':         { wide: 8.6, ax: 0.5, ay: 0.5 },
+  'swear-dollar':      { wide: 9, ax: 0.5, ay: 0.5 },
+  shout:               { wide: 30, ax: 0.5, ay: 0.5 },            // ! ? !
   'sound-on':          { wide: 28, ax: 0.5, ay: 0.5 },
   'sound-off':         { wide: 28, ax: 0.5, ay: 0.5 },
   slap:        { w: 32, h: 32, frames: 1, ax: 16, ay: 16 },
@@ -401,6 +413,19 @@ function recolor(name, colors) {
   return recolored[key] = c;
 }
 
+// A copy of a scanned drawing multiplied by a color
+function tinted(name, color) {
+  const key = [name, color].join();
+  if (recolored[key]) return recolored[key];
+  const img = sprites[name], c = document.createElement('canvas');
+  c.width = img.width; c.height = img.height;
+  const cg = c.getContext('2d');
+  cg.drawImage(img, 0, 0);
+  cg.globalCompositeOperation = 'multiply'; cg.fillStyle = color; cg.fillRect(0, 0, c.width, c.height);
+  cg.globalCompositeOperation = 'destination-in'; cg.drawImage(img, 0, 0);
+  return recolored[key] = c;
+}
+
 // Draws one frame and returns true, or returns false if that art isn't loaded
 function drawSprite(name, frame, x, y, { flip = false, colors = null } = {}) {
   if (!sprites[name]) return false;
@@ -413,8 +438,10 @@ function drawSprite(name, frame, x, y, { flip = false, colors = null } = {}) {
 }
 
 // Draws a scanned drawing at the screen's full sharpness, on top of everything so far
-function drawScan(name, x, y, angle = 0, flip = false) {
-  const img = sprites[name], { wide, ax, ay } = ART[name], k = canvas.width / W, h = wide * img.height / img.width;
+// tint: a color to multiply it by, so white paper takes that color and black ink stays black
+function drawScan(name, x, y, angle = 0, flip = false, size = 1, tint = null) {
+  const img = tint ? tinted(name, tint) : sprites[name], { ax, ay } = ART[name], wide = ART[name].wide * size;
+  const k = canvas.width / W, h = wide * img.height / img.width;
   if (dirty) showChunky();
   const c = Math.cos(angle) * k, n = Math.sin(angle) * k;
   display.imageSmoothingEnabled = true;
@@ -619,9 +646,12 @@ function drawOrder(c) {
   const left = Math.max(0, c.patience / CUSTOMER_PATIENCE), late = c.patience < PATIENCE_WARNING;
   const paper = late && Math.floor(c.patience * 5) % 2 ? C.yellow : C.white;
   const x = c.x - 27, y = c.y - 100;
-  rect(x, y + 2, 54, 40, paper);
-  rect(x + 2, y, 50, 44, paper);
-  poly([[c.x - 5, y + 44], [c.x + 5, y + 44], [c.x, y + 52]], paper);
+  if (sprites[c.bubble]) drawScan(c.bubble, c.x, y, 0, false, 1, paper === C.yellow ? paper : null);
+  else {
+    rect(x, y + 2, 54, 40, paper);
+    rect(x + 2, y, 50, 44, paper);
+    poly([[c.x - 5, y + 44], [c.x + 5, y + 44], [c.x, y + 52]], paper);
+  }
   drawFish(c.x, y + 12, 0, c.wants);
   drawName(c.wants, c.x, y + 23);
   rect(x + 5, y + 36, 44, 4, C.grey);
@@ -630,12 +660,12 @@ function drawOrder(c) {
 
 // frame: 0 empty-handed, 1 holding a fish up, 2 and 3 walking out
 function drawThrowerFigure(x, y, frame) {
-  const pose = ['thrower-neutral', 'thrower-ready', 'thrower-walk-1', 'thrower-walk-2'][frame];
+  const pose = ['thrower-neutral', 'thrower-ready', 'thrower-walk-1', 'thrower-walk-2', 'thrower-walk-mid'][frame];
   if (sprites[pose]) {
     drawScan(pose, x, y + 2);
     return;
   }
-  const reach = [[8, 12], [4, -18], [3, 14], [3, 14]][frame];
+  const reach = [[8, 12], [4, -18], [3, 14], [3, 14], [3, 14]][frame];
   drawFigure(x, y, {
     shirt: C.orange, skin: SKINS[1], pants: C.ink, frame: frame === 3 ? 1 : 0, look: frame > 1 ? 1 : 0,
     left: [-reach[0], reach[1]], right: reach,
@@ -859,8 +889,21 @@ function drawHud() {
   for (let i = 0; i < SLAP_LIMIT; i++) drawSlapMark(W - 16 - (SLAP_LIMIT - 1 - i) * 22, i);
 }
 
-// A speech bubble of unprintable words over anyone who has stopped to be angry
+const BUBBLES = ['bubble-1', 'bubble-2', 'bubble-3'];          // each customer gets one at random
+const SWEARS = ['swear-at', 'swear-hash', 'swear-and', 'swear-dollar'];
+
+// Unprintable words over anyone who has stopped to be angry: a bare !?! from the slapped, and a
+// speech bubble that rants through the symbols from a customer who gave up
 function drawGrumble(p) {
+  const bob = Math.floor(p.walked / 11) % 2 * 2;
+  if (p.stun > 0 && sprites.shout) { drawScan('shout', p.x, p.y - 65 - bob); return; }
+  if (!(p.stun > 0) && sprites[p.bubble] && sprites.shout && SWEARS.every(s => sprites[s])) {
+    const y = p.y - 92 - bob, beat = Math.floor(p.walked / 44);
+    drawScan(p.bubble, p.x, y, 0, false, 0.8);
+    if (beat % 3 === 2) drawScan('shout', p.x, y + 17.5, 0, false, 0.85);
+    else for (let i = 0; i < 3; i++) drawScan(SWEARS[(beat + i) % 4], p.x + (i - 1) * 13, y + 17);
+    return;
+  }
   const words = p.stun > 0 ? '!!' : '#@!', half = p.stun > 0 ? 8 : 18;
   const y = p.y - 70 - Math.floor(p.walked / 11) % 2 * 2;
   rect(p.x - half, y, half * 2, 18, C.white);
@@ -888,6 +931,14 @@ function drawEffect(e) {
   } else if (e.type === 'say') {
     text(e.words, Math.max(66, Math.min(W - 66, e.x)), e.y + 24, 2, C.white, 'center');
   } else if (e.type === 'slap') {
+    if (sprites['pow-1'] && sprites['pow-2'] && sprites['word-slap']) {   // one burst behind the word, the other behind the fish
+      const x = Math.max(70, Math.min(W - 70, e.x)), y = Math.max(76, e.textY);
+      drawScan(e.pow ? 'pow-2' : 'pow-1', x, y);
+      drawScan(e.pow ? 'pow-1' : 'pow-2', e.x, e.y, 0, false, 0.55);
+      drawFish(e.x, e.y, e.angle, e.kind, 1, e.flip);
+      drawScan('word-slap', x, y - 4);
+      return;
+    }
     drawSlapStar(e.x, e.y);
     drawFish(e.x, e.y, e.angle, e.kind, 1, e.flip);
     text('SLAP!', Math.max(70, Math.min(W - 70, e.x)), e.textY, 3, C.white, 'center');
@@ -974,7 +1025,7 @@ function addCustomer() {
   if (!spots.length) return;
   if (!customers.length) blockedFor = clearFor = 0;
   customers.push({
-    x: pick(spots), y: CUSTOMER_Y + (CUSTOMER_Y_NEAR - CUSTOMER_Y) * Math.random() ** CUSTOMER_BACK_BIAS, skin: pick(SKINS), hair: pick(HAIRS), wants: pick(SALMON), patience: CUSTOMER_PATIENCE,
+    x: pick(spots), y: CUSTOMER_Y + (CUSTOMER_Y_NEAR - CUSTOMER_Y) * Math.random() ** CUSTOMER_BACK_BIAS, skin: pick(SKINS), hair: pick(HAIRS), bubble: pick(BUBBLES), wants: pick(SALMON), patience: CUSTOMER_PATIENCE,
   });
   arriveIn = rand(EXTRA_ARRIVAL_MIN, EXTRA_ARRIVAL_MAX);
 }
@@ -991,7 +1042,7 @@ function customerLeaves(c) {
   const ahead = COMPLAIN_ROWS.filter(y => y >= c.y + COMPLAIN_STEP).slice(0, 2);
   crowd.push({
     x: c.x, y: c.y, row: pickRow(ahead), dir: pick([-1, 1]), speed: FED_UP_SPEED, walked: 0,
-    slapped: false, stun: 0, fedUp: true, complain: COMPLAIN_TIME, shirt: C.yellow, pants: C.woodDark, skin: c.skin, hair: c.hair,
+    slapped: false, stun: 0, fedUp: true, bubble: c.bubble, complain: COMPLAIN_TIME, shirt: C.yellow, pants: C.woodDark, skin: c.skin, hair: c.hair,
   });
   removeCustomer(c);
   sound.customerLeaves();
@@ -1236,7 +1287,7 @@ function updateFish(dt) {
       victim.slapped = true;
       victim.stun = SLAPPED_STOP;
       freeze = strikes >= SLAP_LIMIT ? FINAL_SLAP_FREEZE : SLAP_FREEZE;
-      effects.push({ type: 'slap', kind: fish.look, flip: fish.flip, x: fish.x, y: fish.y, angle: fish.angle, textY: victim.y - 86, t: 0, life: 0.05 });
+      effects.push({ type: 'slap', pow: pick([0, 1]), kind: fish.look, flip: fish.flip, x: fish.x, y: fish.y, angle: fish.angle, textY: victim.y - 86, t: 0, life: 0.05 });
       dropFish(Math.max(0, victim.y - fish.y));
       endFlight();
       sound.slap();
@@ -1321,7 +1372,7 @@ function renderPlay() {
 function renderOver() {
   show(sprites.gameover || overLayer);
   const x = 176 + overTime * 40;                               // the thrower trudges out
-  if (x < DOOR_X) drawThrowerFigure(x, OVER_FLOOR_Y + 14, 2 + Math.floor(overTime * 4) % 2);
+  if (x < DOOR_X) drawThrowerFigure(x, OVER_FLOOR_Y + 14, [2, 4, 3, 4][Math.floor(overTime * 6) % 4]);
   drawBoss(84, OVER_FLOOR_Y + 24, overTime);
   text('GAME OVER', W / 2, 60, 4, C.red, 'center');
   text('SCORE ' + score, W / 2, 130, 3, C.white, 'center');
