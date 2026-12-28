@@ -24,7 +24,7 @@
 'use strict';
 
 // Shown on the start and game over screens. Raise the last number for each version put online.
-const VERSION = '0.1.25';
+const VERSION = '0.1.26';
 
 // ===========================================================================
 // TUNING. Distances are logical pixels (the world is W x H), times are seconds.
@@ -341,6 +341,24 @@ const ART = {
   'word-coho':         { wide: 32, ax: 0.5, ay: 0.5 },
   'word-pink':         { wide: 30, ax: 0.5, ay: 0.5 },
   'word-slap':         { wide: 84, ax: 0.5, ay: 0.5 },
+  // White lettering, colored as it's drawn
+  'word-nope':         { wide: 62, ax: 0.5, ay: 0.5 },
+  'word-score':        { wide: 100, ax: 0.5, ay: 0.5 },
+  'tap-to-start':      { wide: 168, ax: 0.5, ay: 0.5 },
+  'tap-to-restart':    { wide: 216, ax: 0.5, ay: 0.5 },
+  'get-on-out':        { wide: 232, ax: 0.5, ay: 0.5 },
+  'strike':            { wide: 19, ax: 0.5, ay: 0.5 },
+  'digit-plus':        { wide: 11.8, ax: 0, ay: 0.5 },
+  'digit-0':           { wide: 16.3, ax: 0, ay: 0.5 },
+  'digit-1':           { wide: 13.6, ax: 0, ay: 0.5 },
+  'digit-2':           { wide: 13.4, ax: 0, ay: 0.5 },
+  'digit-3':           { wide: 14.3, ax: 0, ay: 0.5 },
+  'digit-4':           { wide: 13.8, ax: 0, ay: 0.5 },
+  'digit-5':           { wide: 18.2, ax: 0, ay: 0.5 },
+  'digit-6':           { wide: 16.5, ax: 0, ay: 0.5 },
+  'digit-7':           { wide: 15.8, ax: 0, ay: 0.5 },
+  'digit-8':           { wide: 15.6, ax: 0, ay: 0.5 },
+  'digit-9':           { wide: 14.6, ax: 0, ay: 0.5 },
   'pow-1':             { wide: 132, ax: 0.5, ay: 0.5 },           // behind the word slap, and smaller behind the fish
   'pow-2':             { wide: 132, ax: 0.5, ay: 0.5 },
   'bubble-1':          { wide: 60, ax: 0.5, ay: 0 },              // the tail is the bottom 10 of its 53 height
@@ -591,6 +609,26 @@ function drawFish(x, y, angle, kind = COHO, scale = 1, flip = false) {
   }
   const eye = at(12, 0);
   rect(eye[0] - 1, eye[1] - 1, 2 * s, 2 * s, C.ink);
+}
+
+// A whole number in hand-drawn digits, 22 high at size 1, with an optional + in front. x is its left edge, or its
+// middle if centered; y is the middle of its height. False if the pictures aren't there.
+const DIGIT_GAP = -1.5;          // their outlines overlap a little
+const digitsOf = n => [...String(n)].map(d => d === '+' ? 'digit-plus' : 'digit-' + d);
+const numberWidth = (n, size = 1) => digitsOf(n).reduce((sum, d) => sum + ART[d].wide + DIGIT_GAP, -DIGIT_GAP) * size;
+function drawNumber(n, x, y, size, color, centered = false) {
+  const digits = digitsOf(n);
+  if (!digits.every(d => sprites[d])) return false;
+  if (centered) x -= numberWidth(n, size) / 2;
+  for (const d of digits) { drawScan(d, x, y, 0, false, size, color); x += (ART[d].wide + DIGIT_GAP) * size; }
+  return true;
+}
+
+// Yellow hand-lettered words; false if the picture isn't there
+function drawWords(name, x, y) {
+  if (!sprites[name]) return false;
+  drawScan(name, x, y, 0, false, 1, C.yellow);
+  return true;
 }
 
 // The hand-lettered name of a salmon, centered on x with its top at y
@@ -868,6 +906,15 @@ function drawMuteButton() {
 const X_TOP = 5, X_SIZE = 18;
 function drawSlapMark(x, i) {
   const band = (from, to, color) => {                          // the slice of the X between two heights, 0 top to 1 bottom
+    if (to <= from) return;
+    if (sprites.strike) {
+      const img = tinted('strike', color), k = canvas.width / W, wide = ART.strike.wide, high = wide * img.height / img.width;
+      if (dirty) showChunky();
+      display.imageSmoothingEnabled = true;
+      display.drawImage(img, 0, from * img.height, img.width, (to - from) * img.height,
+        (x - wide / 2) * k, (14 - high / 2 + from * high) * k, wide * k, (to - from) * high * k);
+      return;
+    }
     const top = art(X_TOP + X_SIZE * from), bottom = art(X_TOP + X_SIZE * to);
     if (bottom <= top) return;
     g.save();
@@ -885,7 +932,7 @@ function drawSlapMark(x, i) {
 }
 
 function drawHud() {
-  text(score, 10, 6, 2, C.white);
+  if (!drawNumber(score, 7, 14, 1, C.white)) text(score, 10, 6, 2, C.white);
   for (let i = 0; i < SLAP_LIMIT; i++) drawSlapMark(W - 16 - (SLAP_LIMIT - 1 - i) * 22, i);
 }
 
@@ -925,11 +972,12 @@ function drawEffect(e) {
   const k = e.t / e.life;
   if (e.type === 'gone') {                                     // served customer blinks out
     if (k < 0.5 || Math.floor(e.t * 16) % 2) drawCustomer(e.who, 0, e.kind);
-    text('+1', e.who.x, e.who.y - 76 - k * 12, 2, C.yellow, 'center');
+    if (!drawNumber('+1', e.who.x, e.who.y - 67 - k * 12, 1, C.yellow, true)) text('+1', e.who.x, e.who.y - 76 - k * 12, 2, C.yellow, 'center');
   } else if (e.type === 'drop') {                              // spent fish flops to the floor
     if (k < 0.6 || Math.floor(e.t * 16) % 2) drawFish(e.x, e.y + Math.min(1, k * 3) * e.fall, e.angle, e.kind, 1, e.flip);
   } else if (e.type === 'say') {
-    text(e.words, Math.max(66, Math.min(W - 66, e.x)), e.y + 24, 2, C.white, 'center');
+    if (e.words === 'NOPE' && sprites['word-nope']) drawScan('word-nope', Math.max(66, Math.min(W - 66, e.x)), e.y + 33, 0, false, 1, C.white);
+    else text(e.words, Math.max(66, Math.min(W - 66, e.x)), e.y + 24, 2, C.white, 'center');
   } else if (e.type === 'slap') {
     if (sprites['pow-1'] && sprites['pow-2'] && sprites['word-slap']) {   // one burst behind the word, the other behind the fish
       const x = Math.max(70, Math.min(W - 70, e.x)), y = Math.max(76, e.textY);
@@ -1358,7 +1406,7 @@ function renderPlay() {
   drawHud();
 
   if (mode === 'title') {
-    if (Math.floor(clock * 2) % 2 === 0) text('TAP TO START', W / 2, 574, 2, C.yellow, 'center');
+    if (Math.floor(clock * 2) % 2 === 0 && !drawWords('tap-to-start', W / 2 - 9, 583)) text('TAP TO START', W / 2, 574, 2, C.yellow, 'center');
   } else if (!hasThrown && !drag) {
     const back = AIM_STYLE === 'back' || (AIM_STYLE === 'both' && clock % 2.8 >= 1.4);   // both: show each in turn
     const slide = (clock % 1.4) / 1.4 * 44 * (back ? 1 : -1);
@@ -1374,10 +1422,16 @@ function renderOver() {
   const x = 176 + overTime * 40;                               // the thrower trudges out
   if (x < DOOR_X) drawThrowerFigure(x, OVER_FLOOR_Y + 14, [2, 4, 3, 4][Math.floor(overTime * 6) % 4]);
   drawBoss(84, OVER_FLOOR_Y + 24, overTime);
-  text('GAME OVER', W / 2, 60, 4, C.red, 'center');
-  text('SCORE ' + score, W / 2, 130, 3, C.white, 'center');
-  if (overTime > GAME_OVER_LOCK && Math.floor(overTime * 2) % 2)
-    text('TAP TO RESTART', W / 2, 540, 2, C.yellow, 'center');
+  if (sprites['get-on-out']) drawScan('get-on-out', W / 2, 118);   // its arrow points at the door
+  else text('GAME OVER', W / 2, 60, 4, C.red, 'center');
+  if (sprites['word-score'] && digitsOf(score).every(d => sprites[d])) {
+    const word = ART['word-score'].wide, left = (W - word - 12 - numberWidth(score, 1.35)) / 2;
+    drawScan('word-score', left + word / 2, 528, 0, false, 1, C.white);
+    drawNumber(score, left + word + 12, 528, 1.35, C.white);
+  } else text('SCORE ' + score, W / 2, sprites['get-on-out'] ? 516 : 130, 3, C.white, 'center');
+  if (overTime > GAME_OVER_LOCK && Math.floor(overTime * 2) % 2) {
+    if (!drawWords('tap-to-restart', W / 2, 572)) text('TAP TO RESTART', W / 2, 562, 2, C.yellow, 'center');
+  }
 }
 
 // Small print: the version, and any settings changed from their defaults, three to a line

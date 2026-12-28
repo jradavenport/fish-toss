@@ -25,6 +25,10 @@ Frames sit side by side, left to right.
 | bubble-1.png to bubble-3.png | 60:53 | 1: speech bubbles, the bottom 10 of the 53 is the tail |
 | swear-at.png, -hash, -and, -dollar | any size | 1: what a customer who gave up says |
 | shout.png | any size | 1: ! ? ! from anyone slapped |
+| word-nope.png, word-score.png, tap-to-start.png, tap-to-restart.png | any size | 1: white, the game colors them |
+| digit-0.png to digit-9.png, digit-plus.png | any size | 1: white, the game colors them; for the score and +1 |
+| strike.png | any size | 1: white, the X marks at the top; the game colors and fills it |
+| get-on-out.png | any size | 1: the game over words, with an arrow to the door |
 | sound-on.png, sound-off.png | any size | 1: the mute button |
 | umbrella.png, eagle.png | any size | 1: the eagle faces right |
 | fish-king.png, fish-king-special.png, fish-coho.png, fish-pink.png | any size | 1, facing right (the game spins it) |
