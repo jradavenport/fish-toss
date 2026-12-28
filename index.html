@@ -7,6 +7,10 @@
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="theme-color" content="#10131f">
+<meta name="apple-mobile-web-app-title" content="Fish Toss">
+<link rel="apple-touch-icon" href="icons/icon-180.png">
+<link rel="icon" type="image/png" href="icons/icon-180.png">
+<link rel="manifest" href="icons/manifest.json">
 <style>
   html, body {
     margin: 0; height: 100%; overflow: hidden; background: #10131f;
@@ -24,7 +28,7 @@
 'use strict';
 
 // Shown on the start and game over screens. Raise the last number for each version put online.
-const VERSION = '0.1.28';
+const VERSION = '0.1.29';
 
 // ===========================================================================
 // TUNING. Distances are logical pixels (the world is W x H), times are seconds.
@@ -49,7 +53,7 @@ let STEADY_AIM = true;          // smooth out small thumb shakes, and the slip a
 const STEADY_SLOW = 0.1, STEADY_FAST = 0.015;       // seconds for the ring to catch up with small and with big moves
 const STEADY_GAP = 15;            // a thumb this far ahead of the ring counts as a big move
 const OVERTHROW = 120;            // a fish with more than this still to go sails over a customer's head
-const MAX_AIM_ANGLE = 75;         // degrees either side of straight up; a drag more sideways than this doesn't throw
+const MAX_AIM_ANGLE = 65;         // degrees either side of straight up; a drag more sideways than this doesn't throw
 const AIM_STUB_START = 46, AIM_STUB_MIN = 12, AIM_STUB_MAX = 56;   // the stub grows with the pull
 
 // Crowd
@@ -96,7 +100,7 @@ const UMBRELLA_SPEED = 90, UMBRELLA_SPIN = 2.2;     // to the left, the way the 
 const EAGLE_GAP_MIN = 20, EAGLE_GAP_MAX = 45;       // seconds between eagles gliding over the mountains, in dry weather
 const EAGLE_SPEED = 48, EAGLE_Y = 43;
 const CUP_GAP_MIN = 20, CUP_GAP_MAX = 50, CUP_SPEED = 75;      // a coffee cup blowing across, in dry weather; decoration too
-const CART_GAP_MIN = 40, CART_GAP_MAX = 80, CART_SPEED = 22;   // the lemonade cart, along the back wall behind everyone
+const CART_GAP_MIN = 40, CART_GAP_MAX = 80, CART_SPEED = 22;   // the lemonade cart, along the back wall behind everyone; only in the sun
 const CART_Y = 117;
 const WEATHER_GAP_MIN = 25, WEATHER_GAP_MAX = 60;   // dry seconds between spells
 const WEATHER_LENGTH_MIN = 10, WEATHER_LENGTH_MAX = 20;
@@ -1230,7 +1234,11 @@ function updateCart(dt) {
     cart.t += dt;
     cart.x -= CART_SPEED * dt;
     if (cart.x < -65) { cart = null; cartIn = rand(CART_GAP_MIN, CART_GAP_MAX); }
-  } else if ((cartIn -= dt) <= 0) cart = { x: W + 20, t: 0 };
+  } else {
+    cartIn -= dt;
+    const sunnyLongEnough = !weather.on && weather.wet === 0 && weather.left > (W + 85) / CART_SPEED;
+    if (cartIn <= 0 && sunnyLongEnough) cart = { x: W + 20, t: 0 };       // otherwise it waits for the next sunny spell
+  }
 }
 
 function updateUmbrella(dt) {
