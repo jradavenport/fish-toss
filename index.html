@@ -28,7 +28,7 @@
 'use strict';
 
 // Shown on the start and game over screens. Raise the last number for each version put online.
-const VERSION = '0.1.34';
+const VERSION = '0.1.35';
 
 // ===========================================================================
 // TUNING. Distances are logical pixels (the world is W x H), times are seconds.
@@ -405,7 +405,8 @@ const ART = {
   'paper-rules':       { wide: 48, ax: 0.348, ay: 0.166 },        // on the game over corkboard; ax and ay are the tip of the pin
   'paper-card':        { wide: 51, ax: 0.595, ay: 0.204 },
   slap:        { w: 32, h: 32, frames: 1, ax: 16, ay: 16 },
-  boss:        { w: 96, h: 96, frames: 2, ax: 28, ay: 90 },
+  'boss-kick':         { wide: 86, ax: 0.414, ay: 0.99 },         // on the game over screen; ax and ay keep the standing boot in one place
+  'boss-ready':        { wide: 66.2, ax: 0.528, ay: 0.965 },
   background:  { w: 180, h: 320, frames: 1, ax: 0, ay: 0, anyScale: true },   // may also be 2, 3 or 4 times this size
   stalls:      { w: 180, h: 320, frames: 1, ax: 0, ay: 0, anyScale: true },   // the same; drawn over the crowd
   gameover:    { w: 180, h: 320, frames: 1, ax: 0, ay: 0, anyScale: true },   // the same; the room with the exit
@@ -846,7 +847,10 @@ function drawLandingMarker({ x, y }) {
 
 function drawBoss(x, y, time) {
   const frame = Math.floor(time * 5) % 2, s = 3.4, jab = frame * 2;
-  if (drawSprite('boss', frame, x, y)) return;
+  if (sprites['boss-kick'] && sprites['boss-ready']) {         // kicks as the thrower sets off, and again now and then
+    drawScan(time % 1.1 < 0.35 ? 'boss-kick' : 'boss-ready', x, y);
+    return;
+  }
   drawFigure(x, y, { s, shirt: C.blue, skin: SKINS[0], pants: C.ink, left: [-9, 9], right: [22 + jab, -3] });
   const head = y - 40 * s;
   rect(x - 8 * s, y - 29 * s, 16 * s, 17 * s, C.white);                             // big apron
@@ -1565,9 +1569,9 @@ function renderOver() {
     if (sprites['paper-rules']) drawScan('paper-rules', 151, 299, Math.sin(overTime * 2.1) * 0.06);
     if (sprites['paper-card']) drawScan('paper-card', 210, 304, Math.sin(overTime * 2.7 + 1) * 0.07);
   }
-  const x = 190 + overTime * 40;                               // the thrower trudges out
+  const x = 178 + overTime * 40;                               // the thrower trudges out
   if (x < DOOR_X) drawThrowerFigure(x, OVER_FLOOR_Y + 14, [2, 4, 3, 4][Math.floor(overTime * 6) % 4], 1.55);   // sized to the door
-  drawBoss(70, OVER_FLOOR_Y + 48, overTime);                   // his arm clears the papers
+  drawBoss(104, OVER_FLOOR_Y + 52, overTime);                  // between the FISH sign and the score
   if (sprites['get-on-out']) drawScan('get-on-out', W / 2, 118);   // its arrow points at the door
   else text('GAME OVER', W / 2, 60, 4, C.red, 'center');
   if (sprites['word-score'] && digitsOf(score).every(d => sprites[d])) {

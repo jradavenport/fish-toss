@@ -41,7 +41,7 @@ Frames sit side by side, left to right.
 | lemonade-man-1.png, lemonade-man-2.png | any size | 1: walking left, feet at the bottom edge; he pulls the cart |
 | fish-king.png, fish-king-special.png, fish-coho.png, fish-pink.png | any size | 1, facing right (the game spins it) |
 | slap.png | 32x32 | 1 |
-| boss.png | 96x96 | point 1, point 2 |
+| boss-kick.png, boss-ready.png | any size | 1: the boss on the game over screen, kicking to the right |
 | background.png | 720x1280 | 1: bay and floor, behind everyone |
 | stalls.png | 720x1280 | 1: stalls, fish tray, ice counter and pig, drawn over the crowd; keep the middle transparent |
 | gameover.png | 720x1280 (or 1, 2 or 3 times 180x320) | 1: scanned room with the exit, behind the boss |
