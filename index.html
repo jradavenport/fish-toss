@@ -28,7 +28,7 @@
 'use strict';
 
 // Shown on the start and game over screens. Raise the last number for each version put online.
-const VERSION = '0.1.30';
+const VERSION = '0.1.31';
 
 // ===========================================================================
 // TUNING. Distances are logical pixels (the world is W x H), times are seconds.
@@ -196,6 +196,7 @@ const SALMON = [
 const KING = SALMON[0], COHO = SALMON[1];
 const CROWNED = { ...KING, art: 'fish-king-special', back: '#5b2a9d', body: '#c9a2f2' };   // a king in every way but looks
 const SHIRTS = [C.pink, C.purple, C.blue, C.green, C.orange, C.grey];
+const CUSTOMER_SHIRTS = [C.yellow, C.green, C.pink, C.purple, C.white, C.waterLight, C.red];   // no blue or orange: too close to their jeans and some skin tones
 const SKINS = ['#f6cfae', '#d9a072', '#a86b43', '#6f4429'];
 const HAIRS = ['#1f1a17', '#5c3a28', '#c98b3c', '#d8d8d8'];
 
@@ -735,10 +736,10 @@ function drawCustomer(c, time, served) {
   const wave = Math.floor(time * 4) % 2, up = served || wave;
   if (sprites['customer-up']) {                                // bounces and sways to get attention
     const sway = served ? 0 : Math.sin(time * 9 + c.x) * 0.05;
-    drawScan('customer-up', c.x, c.y - (served ? 0 : Math.abs(Math.sin(time * 9 + c.x)) * 2.5), sway, false, 1, null, { shirt: C.yellow, hair: c.hair, skin: c.skin });
+    drawScan('customer-up', c.x, c.y - (served ? 0 : Math.abs(Math.sin(time * 9 + c.x)) * 2.5), sway, false, 1, null, { shirt: c.shirt, hair: c.hair, skin: c.skin });
   } else if (!drawSprite('customer', served ? 2 : wave, c.x, c.y, { colors: { skin: c.skin, hair: c.hair } })) {
     drawFigure(c.x, c.y, {
-      shirt: C.yellow, hair: c.hair, skin: c.skin, pants: C.woodDark,
+      shirt: c.shirt, hair: c.hair, skin: c.skin, pants: C.woodDark,
       left: up ? [-11, -14] : [-13, -7], right: up ? [11, -14] : [13, -7],
     });
   }
@@ -1159,7 +1160,7 @@ function addCustomer() {
   if (!spots.length) return;
   if (!customers.length) blockedFor = clearFor = 0;
   customers.push({
-    x: pick(spots), y: CUSTOMER_Y + (CUSTOMER_Y_NEAR - CUSTOMER_Y) * Math.random() ** CUSTOMER_BACK_BIAS, skin: pick(SKINS), hair: pick(HAIRS), bubble: pick(BUBBLES), wants: pick(SALMON), patience: CUSTOMER_PATIENCE,
+    x: pick(spots), y: CUSTOMER_Y + (CUSTOMER_Y_NEAR - CUSTOMER_Y) * Math.random() ** CUSTOMER_BACK_BIAS, skin: pick(SKINS), hair: pick(HAIRS), shirt: pick(CUSTOMER_SHIRTS), bubble: pick(BUBBLES), wants: pick(SALMON), patience: CUSTOMER_PATIENCE,
   });
   arriveIn = rand(EXTRA_ARRIVAL_MIN, EXTRA_ARRIVAL_MAX);
 }
@@ -1176,7 +1177,7 @@ function customerLeaves(c) {
   const ahead = COMPLAIN_ROWS.filter(y => y >= c.y + COMPLAIN_STEP).slice(0, 2);
   crowd.push({
     x: c.x, y: c.y, row: pickRow(ahead), dir: pick([-1, 1]), speed: FED_UP_SPEED, walked: 0,
-    slapped: false, stun: 0, fedUp: true, bubble: c.bubble, complain: COMPLAIN_TIME, shirt: C.yellow, pants: C.woodDark, skin: c.skin, hair: c.hair,
+    slapped: false, stun: 0, fedUp: true, bubble: c.bubble, complain: COMPLAIN_TIME, shirt: c.shirt, pants: C.woodDark, skin: c.skin, hair: c.hair,
   });
   removeCustomer(c);
   sound.customerLeaves();
