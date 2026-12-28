@@ -24,7 +24,7 @@
 'use strict';
 
 // Shown on the start and game over screens. Raise the last number for each version put online.
-const VERSION = '0.1.26';
+const VERSION = '0.1.27';
 
 // ===========================================================================
 // TUNING. Distances are logical pixels (the world is W x H), times are seconds.
@@ -141,9 +141,10 @@ const MUTE_BUTTON = { x: W / 2, w: 76, h: 34 };      // in the strip at the top;
 //   orders=5,10           scores at which the 2nd and 3rd order can appear
 //   patience=2 to 60      seconds before a customer gives up
 //   snowpace=0.3 to 2     walking speed multiplier in snow
+//   loading=1 to 20       stretch the loading screen to at least this many seconds, to see it on a fast connection
 //   soundinfo=1           show how the sound is keeping up, to track down lag
 // ===========================================================================
-let SOUND_INFO = false;
+let SOUND_INFO = false, LOADING_MIN = 0;
 const settings = () => [
   `BOUNCES ${MAX_BOUNCES}`, `POWER ${+PULL_POWER}`, `AIM ${STEADY_AIM ? 'STEADY' : 'QUICK'}`, `DRAG ${AIM_STYLE.toUpperCase()}`,
   `EARN ${SLAP_EARN_BACK}`, `ANGRY ${ANGRY_COST}`, `ORDERS ${ORDER_SCORES.slice(1).join('-')}`, `PATIENCE ${CUSTOMER_PATIENCE}`, `SNOWPACE ${SNOW_PACE}`,
@@ -165,6 +166,7 @@ const defaultSettings = settings();
   option('angry', /^[0-3]$/, v => { ANGRY_COST = +v; });
   option('orders', /^\d+,\d+$/, v => { ORDER_SCORES = [0, ...v.split(',').map(Number)]; });
   option('patience', number, v => within(v, 2, 60) && (CUSTOMER_PATIENCE = +v));
+  option('loading', number, v => within(v, 1, 20) && (LOADING_MIN = +v));
   option('soundinfo', /^[01]$/, v => { SOUND_INFO = v === '1'; });
   option('snowpace', number, v => within(v, 0.3, 2) && (SNOW_PACE = +v));
 }
@@ -378,6 +380,7 @@ const ART = {
   gameover:    { w: 180, h: 320, frames: 1, ax: 0, ay: 0 },
 };
 const sprites = {};               // name -> image, once loaded
+let artDone = 0;                  // how many pictures have arrived, or failed to
 
 // Colors in passerby.png and customer.png that are swapped to vary the crowd. The second of each
 // pair is for shading, and becomes a darker version of whatever the first turns into.
@@ -390,7 +393,8 @@ const SHADE = 0.72;
 
 function loadArt() {
   const local = /^(localhost|127\.|\[::1\])/.test(globalThis.location?.host || '');
-  return Promise.all(Object.entries(ART).map(([name, a]) => new Promise(done => {
+  return Promise.all(Object.entries(ART).map(([name, a]) => new Promise(resolve => {
+    const done = () => { artDone++; resolve(); };
     const img = new Image();
     img.onload = () => {
       if (a.wide) { sprites[name] = img; done(); return; }
@@ -1022,7 +1026,7 @@ const stallLayer = bake(() => {                                // drawn over the
 // ===========================================================================
 // GAME STATE
 // ===========================================================================
-let mode;                         // 'title', 'play' or 'over'
+let mode;                         // 'loading', 'title', 'play' or 'over'
 let tap = null;                   // { id, x, y } of a touch that began outside play
 let score, strikes, crowd, fish, effects;     // strikes: how many X's are filled, fractions included
 let customers, vacated, arriveIn; // who's waiting, spots just left as { x, left }, seconds to the next extra arrival
@@ -1532,9 +1536,33 @@ function loop(now) {
 
 fit();
 newGame();
-mode = 'title';
-const artWait = new Promise(done => setTimeout(done, 4000));   // on a bad connection, start anyway
-Promise.race([loadArt(), artWait]).then(() => requestAnimationFrame(now => { last = now; loop(now); }));
+mode = 'loading';
+const LOADING_LIMIT = 15;                                      // seconds; after that, start with whatever has arrived
+const artLoaded = loadArt(), openedAt = performance.now();
+const waited = () => (performance.now() - openedAt) / 1000;
+
+// Drawn in code, so it works before any picture has arrived: a fish swims along as they do
+function loadingFrame() {
+  if (mode !== 'loading') return;
+  if (waited() > 0.3) {                                        // skipped when it's quick, so it doesn't just flash by
+    const k = Math.min(artDone / Object.keys(ART).length, LOADING_MIN ? waited() / LOADING_MIN : 1);
+    const x0 = 60, wide = W - 120, y = 330;
+    rect(0, 0, W, H, C.ink);
+    rect(x0, y, wide, 8, '#3b4259');
+    rect(x0, y, wide * k, 8, C.waterLight);
+    text('LOADING', W / 2, y + 28, 2, C.white, 'center');
+    showChunky();
+    drawFish(x0 + wide * k, y - 24 + Math.sin(waited() * 5) * 3, 0, KING);
+    showChunky();
+  }
+  requestAnimationFrame(loadingFrame);
+}
+loadingFrame();
+const pause = seconds => new Promise(done => setTimeout(done, seconds * 1000));
+Promise.all([Promise.race([artLoaded, pause(LOADING_LIMIT)]), pause(LOADING_MIN)]).then(() => {
+  mode = 'title';
+  requestAnimationFrame(now => { last = now; loop(now); });
+});
 </script>
 </body>
 </html>
