@@ -24,7 +24,7 @@
 'use strict';
 
 // Shown on the start and game over screens. Raise the last number for each version put online.
-const VERSION = '0.1.21';
+const VERSION = '0.1.22';
 
 // ===========================================================================
 // TUNING. Distances are logical pixels (the world is W x H), times are seconds.
@@ -89,7 +89,9 @@ const COMPLAIN_TIME = 2.5;        // seconds they stand there complaining, block
 // Weather. Each spell is rain or snow; the throwing doesn't change.
 const SNOW_CHANCE = 0.3;          // how many spells are snow rather than rain
 const RAIN_PACE = 1.35;           // walking speed multiplier in a full shower
-let SNOW_PACE = 1;              // and in full snow
+let SNOW_PACE = 0.85;           // and in full snow
+const UMBRELLA_CHANCE = 0.6;      // how many showers blow a lost umbrella across the market; it's only decoration
+const UMBRELLA_SPEED = 130, UMBRELLA_SPIN = 3.2;    // to the left, the way the rain slants
 const WEATHER_GAP_MIN = 25, WEATHER_GAP_MAX = 60;   // dry seconds between spells
 const WEATHER_LENGTH_MIN = 10, WEATHER_LENGTH_MAX = 20;
 const WEATHER_FADE = 2;           // seconds to build up and to die away
@@ -326,6 +328,7 @@ const ART = {
   'fish-king-special': { wide: 48, ax: 0.5, ay: 0.5 },
   'fish-coho':         { wide: 43, ax: 0.5, ay: 0.5 },
   'fish-pink':         { wide: 38, ax: 0.5, ay: 0.5 },
+  umbrella:            { wide: 42, ax: 0.5, ay: 0.5 },
   'word-king':         { wide: 32, ax: 0.5, ay: 0.5 },
   'word-coho':         { wide: 32, ax: 0.5, ay: 0.5 },
   'word-pink':         { wide: 30, ax: 0.5, ay: 0.5 },
@@ -741,6 +744,13 @@ function drawGlimmer(sun, time) {
   g.globalAlpha = 1;
 }
 
+// Tumbles along in hops and gusts. Drawn under the crowd, so it never hides anyone.
+function drawUmbrella() {
+  if (!umbrella || umbrella.wait > 0 || !sprites.umbrella) return;
+  const { x, y, t } = umbrella;
+  drawScan('umbrella', x, y - Math.abs(Math.sin(t * 3.1)) * 16, 0.5 - t * UMBRELLA_SPIN + Math.sin(t * 4) * 0.35);
+}
+
 function drawWetGround(wet, time) {
   g.globalAlpha = wet * 0.8;
   rect(0, 28, W, FOG_BOTTOM - 28, '#76808f');                              // clouds over the bay
@@ -893,6 +903,7 @@ let blockedFor, clearFor;         // crowd relief: seconds without / with a clea
 let pace;                         // everyone's walking speed multiplier, set by the weather
 let weather;                      // { kind, on, left, wet }: 'rain' or 'snow', seconds left in this spell, how heavy it is
 let queued = null;                // the salmon tapped to throw next, waiting in the thrower's hands
+let umbrella = null;              // { wait, t, x, y }: seconds until it blows in, seconds since, and where it is
 let drag = null;                  // { id, kind, fromTray, x0, y0, x, y, aimX, aimY, fullPull } while the thumb is down
 
 const rand = (a, b) => a + Math.random() * (b - a);
@@ -907,6 +918,7 @@ function pickRow(rows) {
 
 function newGame() {
   if (weather && weather.on && weather.kind === 'rain') sound.rainEnd();
+  umbrella = null;
   weather = { kind: 'rain', on: false, left: rand(0, WEATHER_GAP_MAX), wet: 0 };   // the first spell may come early
   mode = 'play';
   score = slaps = earned = 0;                                  // earned: catches so far toward losing a slap
@@ -970,9 +982,19 @@ function updateWeather(dt) {
     if (w.on) w.kind = Math.random() < SNOW_CHANCE ? 'snow' : 'rain';
     w.left = w.on ? rand(WEATHER_LENGTH_MIN, WEATHER_LENGTH_MAX) : rand(WEATHER_GAP_MIN, WEATHER_GAP_MAX);
     if (w.kind === 'rain') { if (w.on) sound.rain(); else sound.rainEnd(); }
+    if (w.on && w.kind === 'rain' && Math.random() < UMBRELLA_CHANCE)
+      umbrella = { wait: rand(WEATHER_FADE, w.left - 3), t: 0, x: W + 30, y: rand(170, 420) };
   }
   w.wet = Math.max(0, Math.min(1, w.wet + (w.on ? dt : -dt) / WEATHER_FADE));
   pace = 1 + ((w.kind === 'snow' ? SNOW_PACE : RAIN_PACE) - 1) * w.wet;   // eases in and out with the weather
+}
+
+function updateUmbrella(dt) {
+  if (!umbrella) return;
+  if (umbrella.wait > 0) { umbrella.wait -= dt; return; }
+  umbrella.t += dt;
+  umbrella.x -= UMBRELLA_SPEED * (1 + 0.4 * Math.sin(umbrella.t * 2.3)) * dt;     // gusts
+  if (umbrella.x < -30) umbrella = null;
 }
 
 function spawnPasserby() {
@@ -1181,6 +1203,7 @@ function update(dt) {
   }
   reload -= dt;
   updateWeather(dt);
+  updateUmbrella(dt);
   updateRelief(dt);
   updateCrowd(dt);
   if (fish) updateFish(dt);
@@ -1197,6 +1220,7 @@ function renderPlay() {
   const { wet } = weather, snowing = weather.kind === 'snow';
   if (wet < 1) drawGlimmer(1 - wet, clock);
   if (wet > 0) { if (snowing) drawSnowyGround(wet); else drawWetGround(wet, clock); }
+  drawUmbrella();
   [...customers, ...crowd].sort((a, b) => a.y - b.y).forEach(p => p.wants ? drawCustomer(p, clock, null) : drawPasserby(p));
   showChunky();
   show(sprites.stalls || stallLayer);
