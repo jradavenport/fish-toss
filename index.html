@@ -24,7 +24,7 @@
 'use strict';
 
 // Shown on the start and game over screens. Raise the last number for each version put online.
-const VERSION = '0.1.17';
+const VERSION = '0.1.18';
 
 // ===========================================================================
 // TUNING. Distances are logical pixels (the world is W x H), times are seconds.
@@ -1232,8 +1232,6 @@ function render() {
   if (mode !== 'play') drawVersion();
   drawMuteButton();
   showChunky();
-  const shake = freeze > 0 ? (Math.floor(freeze * 40) % 2 ? 2 : -2) : 0;
-  canvas.style.transform = shake ? `translateX(${shake}px)` : '';
 }
 
 // ===========================================================================
