@@ -18,8 +18,8 @@ Frames sit side by side, left to right.
 |---|---|---|
 | passerby.png | 24x32 | walk 1, walk 2, slapped walk 1, slapped walk 2 |
 | customer.png | 24x32 | wave 1, wave 2, holding a fish, storm off 1, storm off 2, slapped 1, slapped 2 |
-| thrower.png | 24x32 | empty-handed, holding a fish up, walking out 1, walking out 2 |
-| fish-king.png, fish-coho.png, fish-pink.png | 32x16 | 1, facing right (the game spins it) |
+| thrower-neutral.png, thrower-ready.png | any size | 1: feet at the bottom edge |
+| fish-king.png, fish-king-special.png, fish-coho.png, fish-pink.png | any size | 1, facing right (the game spins it) |
 | slap.png | 32x32 | 1 |
 | boss.png | 96x96 | point 1, point 2 |
 | background.png | 720x1280 | 1: bay and floor, behind everyone |
@@ -29,7 +29,10 @@ Frames sit side by side, left to right.
 background.png and stalls.png are sharper than the rest: 4 pixels to each chunky one.
 The game also takes them at 180x320, 360x640 or 540x960.
 
-For people, the feet go on row 28, counting from 0 at the top, and the body is centered on column 12.
+The fish and the thrower are scanned drawings, trimmed to their edges with a transparent background.
+Their size in the game is set by `wide` in the `ART` table in index.html, not by the size of the picture.
+
+For passers-by and customers, the feet go on row 28, counting from 0 at the top, and the body is centered on column 12.
 Don't draw the fish in the thrower's or customer's hands. The game adds it.
 
 In an editor such as Piskel, import the file as a sprite sheet with the frame size above,

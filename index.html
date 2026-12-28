@@ -24,7 +24,7 @@
 'use strict';
 
 // Shown on the start and game over screens. Raise the last number for each version put online.
-const VERSION = '0.1.14';
+const VERSION = '0.1.15';
 
 // ===========================================================================
 // TUNING. Distances are logical pixels (the world is W x H), times are seconds.
@@ -50,7 +50,7 @@ const STEADY_SLOW = 0.1, STEADY_FAST = 0.015;       // seconds for the ring to c
 const STEADY_GAP = 15;            // a thumb this far ahead of the ring counts as a big move
 const OVERTHROW = 120;            // a fish with more than this still to go sails over a customer's head
 const MAX_AIM_ANGLE = 75;         // degrees either side of straight up; a drag more sideways than this doesn't throw
-const AIM_STUB_START = 28, AIM_STUB_MIN = 12, AIM_STUB_MAX = 56;   // the stub grows with the pull
+const AIM_STUB_START = 46, AIM_STUB_MIN = 12, AIM_STUB_MAX = 56;   // the stub grows with the pull
 
 // Crowd
 const ROWS = [190, 240, 290, 340, 390];   // floor line (feet) of each row
@@ -101,6 +101,7 @@ const RAIN_SPEED = 620;
 // Rules
 const SLAP_LIMIT = 3;
 let SLAP_EARN_BACK = 3;         // catches that earn back one slap; 0 = never
+const CROWN_AFTER = [2, 3];         // the king wears a crown, just for fun, after this many plain ones are thrown (picked at random)
 const SLAPPED_STOP = 1.2;         // seconds a slapped passer-by stands there fuming before walking on
 const SLAP_FREEZE = 0.35;
 const FINAL_SLAP_FREEZE = 0.9;
@@ -172,7 +173,8 @@ const SALMON = [
   { name: 'COHO', art: 'fish-coho', size: 1, back: C.fishBack, body: C.fish },
   { name: 'PINK', art: 'fish-pink', size: 0.85, back: '#d1457a', body: '#ffb3cb', hump: true },
 ];
-const COHO = SALMON[1];
+const KING = SALMON[0], COHO = SALMON[1];
+const CROWNED = { ...KING, art: 'fish-king-special', back: '#5b2a9d', body: '#c9a2f2' };   // a king in every way but looks
 const SHIRTS = [C.pink, C.purple, C.blue, C.green, C.orange, C.grey];
 const SKINS = ['#f6cfae', '#d9a072', '#a86b43', '#6f4429'];
 const HAIRS = ['#1f1a17', '#5c3a28', '#c98b3c', '#d8d8d8'];
@@ -315,10 +317,13 @@ document.addEventListener('visibilitychange', () => { if (!document.hidden) wake
 const ART = {
   passerby:    { w: 24, h: 32, frames: 4, ax: 12, ay: 28 },    // walk, walk, slapped, slapped
   customer:    { w: 24, h: 32, frames: 7, ax: 12, ay: 28 },    // wave, wave, holding, storm off x2, slapped x2
-  thrower:     { w: 24, h: 32, frames: 4, ax: 12, ay: 28 },    // empty-handed, holding, walk, walk
-  'fish-king': { w: 32, h: 16, frames: 1, ax: 16, ay: 8 },
-  'fish-coho': { w: 32, h: 16, frames: 1, ax: 16, ay: 8 },
-  'fish-pink': { w: 32, h: 16, frames: 1, ax: 16, ay: 8 },
+  // Scanned drawings: any size of picture, drawn this wide in logical pixels. ax and ay are fractions of the picture.
+  'thrower-neutral':   { wide: 33, ax: 0.5, ay: 1 },
+  'thrower-ready':     { wide: 34, ax: 0.5, ay: 1 },
+  'fish-king':         { wide: 48, ax: 0.5, ay: 0.5 },
+  'fish-king-special': { wide: 48, ax: 0.5, ay: 0.5 },
+  'fish-coho':         { wide: 43, ax: 0.5, ay: 0.5 },
+  'fish-pink':         { wide: 38, ax: 0.5, ay: 0.5 },
   slap:        { w: 32, h: 32, frames: 1, ax: 16, ay: 16 },
   boss:        { w: 96, h: 96, frames: 2, ax: 28, ay: 90 },
   background:  { w: 180, h: 320, frames: 1, ax: 0, ay: 0, anyScale: true },   // may also be 2, 3 or 4 times this size
@@ -341,13 +346,14 @@ function loadArt() {
   return Promise.all(Object.entries(ART).map(([name, a]) => new Promise(done => {
     const img = new Image();
     img.onload = () => {
+      if (a.wide) { sprites[name] = img; done(); return; }
       const times = a.anyScale ? img.width / a.w : 1;
       if ([1, 2, 3, 4].includes(times) && img.width === a.w * a.frames * times && img.height === a.h * times) sprites[name] = img;
       else console.warn(`art/${name}.png is ${img.width}x${img.height} but should be ${a.w * a.frames}x${a.h}; not using it.`);
       done();
     };
     img.onerror = () => { console.warn(`art/${name}.png didn't load; drawing it in code.`); done(); };
-    img.src = `art/${name}.png` + (local ? '?' + Date.now() : '');   // while editing, always get the latest
+    img.src = `art/${name}.png` + '?' + (local ? Date.now() : VERSION);   // so nobody sees old art after an update, or while editing
   })));
 }
 
@@ -381,11 +387,23 @@ function recolor(name, colors) {
 // Draws one frame and returns true, or returns false if that art isn't loaded
 function drawSprite(name, frame, x, y, { flip = false, colors = null } = {}) {
   if (!sprites[name]) return false;
+  dirty = true;
   const a = ART[name], px = art(x), py = art(y), sheet = colors ? recolor(name, colors) : sprites[name];
   if (flip) g.setTransform(-1, 0, 0, 1, 2 * px + 1, 0);
   g.drawImage(sheet, frame * a.w, 0, a.w, a.h, px - a.ax, py - a.ay, a.w, a.h);
   if (flip) g.setTransform(1, 0, 0, 1, 0, 0);
   return true;
+}
+
+// Draws a scanned drawing at the screen's full sharpness, on top of everything so far
+function drawScan(name, x, y, angle = 0, flip = false) {
+  const img = sprites[name], { wide, ax, ay } = ART[name], k = canvas.width / W, h = wide * img.height / img.width;
+  if (dirty) showChunky();
+  const c = Math.cos(angle) * k, n = Math.sin(angle) * k;
+  display.imageSmoothingEnabled = true;
+  display.setTransform(c, n, flip ? n : -n, flip ? -c : c, x * k, y * k);
+  display.drawImage(img, -wide * ax, -h * ay, wide, h);
+  display.setTransform(1, 0, 0, 1, 0, 0);
 }
 
 // ===========================================================================
@@ -399,6 +417,7 @@ const chunky = document.createElement('canvas');             // people, fish and
 chunky.width = AW; chunky.height = AH;
 const screen2d = chunky.getContext('2d');
 screen2d.imageSmoothingEnabled = false;
+let dirty = false;                // is there anything on the chunky layer that isn't on the display yet?
 let g = screen2d;                 // current target; swapped while baking backgrounds
 
 // Puts a picture on the display. Only pictures with more detail than the chunky pixels are smoothed.
@@ -407,18 +426,18 @@ function show(img) {
   display.imageSmoothingQuality = 'high';
   display.drawImage(img, 0, 0, canvas.width, canvas.height);
 }
-function showChunky() { show(chunky); screen2d.clearRect(0, 0, AW, AH); }
+function showChunky() { show(chunky); screen2d.clearRect(0, 0, AW, AH); dirty = false; }
 
 const art = v => Math.round(v / PIXEL);
 
 function rect(x, y, w, h, color) {
-  g.fillStyle = color;
+  g.fillStyle = color; dirty = true;
   const x0 = art(x), y0 = art(y);
   g.fillRect(x0, y0, Math.max(1, art(x + w) - x0), Math.max(1, art(y + h) - y0));
 }
 
 function line(x0, y0, x1, y1, thick, color) {
-  g.fillStyle = color;
+  g.fillStyle = color; dirty = true;
   let ax = art(x0), ay = art(y0);
   const bx = art(x1), by = art(y1), t = Math.max(1, art(thick)), o = t >> 1;
   const dx = Math.abs(bx - ax), dy = -Math.abs(by - ay);
@@ -434,7 +453,7 @@ function line(x0, y0, x1, y1, thick, color) {
 }
 
 function disc(x, y, r, color) {
-  g.fillStyle = color;
+  g.fillStyle = color; dirty = true;
   const cx = art(x), cy = art(y), ar = r / PIXEL, n = Math.floor(ar);
   for (let j = -n; j <= n; j++) {
     const half = Math.floor(Math.sqrt(Math.max(0, (ar + 0.3) ** 2 - j * j)));
@@ -443,7 +462,7 @@ function disc(x, y, r, color) {
 }
 
 function poly(points, color) {
-  g.fillStyle = color;
+  g.fillStyle = color; dirty = true;
   const p = points.map(([x, y]) => [x / PIXEL, y / PIXEL]);
   const ys = p.map(q => q[1]);
   for (let y = Math.floor(Math.min(...ys)); y <= Math.max(...ys); y++) {
@@ -488,7 +507,7 @@ function text(str, x, y, size, color, align = 'left', shadow = true) {
   if (align === 'right') left -= width;
   const sh = Math.ceil(size / 2);
   for (const [ox, oy, col] of shadow ? [[sh, sh, C.ink], [0, 0, color]] : [[0, 0, color]]) {
-    g.fillStyle = col;
+    g.fillStyle = col; dirty = true;
     let cx = left + ox;
     for (const gl of glyphs) {
       gl.forEach((row, j) => [...row].forEach((bit, i) => {
@@ -504,14 +523,9 @@ function text(str, x, y, size, color, align = 'left', shadow = true) {
 // People are positioned by their feet.
 // ===========================================================================
 
-// angle: 0 points right, -PI/2 points up
-function drawFish(x, y, angle, kind = COHO, scale = 1) {
-  if (sprites[kind.art] && scale === 1) {
-    g.setTransform(Math.cos(angle), Math.sin(angle), -Math.sin(angle), Math.cos(angle), art(x), art(y));
-    drawSprite(kind.art, 0, 0, 0);
-    g.setTransform(1, 0, 0, 1, 0, 0);
-    return;
-  }
+// angle: 0 points right, -PI/2 points up. flip: belly on the other side, so a fish pointing left is the right way up
+function drawFish(x, y, angle, kind = COHO, scale = 1, flip = false) {
+  if (sprites[kind.art] && scale === 1) { drawScan(kind.art, x, y, angle, flip); return; }
   const s = scale * kind.size, c = Math.cos(angle), n = Math.sin(angle);
   const at = (px, py) => [x + (px * c - py * n) * s, y + (px * n + py * c) * s];
   const body = [], back = [];
@@ -593,7 +607,11 @@ function drawOrder(c) {
 
 // frame: 0 empty-handed, 1 holding a fish up, 2 and 3 walking out
 function drawThrowerFigure(x, y, frame) {
-  if (drawSprite('thrower', frame, x, y)) return;
+  const pose = frame === 1 ? 'thrower-ready' : 'thrower-neutral';
+  if (sprites[pose]) {
+    drawScan(pose, x, y + (frame === 3 ? -1 : 2), [0, 0, -0.05, 0.05][frame]);   // walking out is a waddle
+    return;
+  }
   const reach = [[8, 12], [4, -18], [3, 14], [3, 14]][frame];
   drawFigure(x, y, {
     shirt: C.orange, skin: SKINS[1], pants: C.ink, frame: frame === 3 ? 1 : 0, look: frame > 1 ? 1 : 0,
@@ -606,13 +624,14 @@ function drawThrowerFigure(x, y, frame) {
 // held: the salmon in hand, if any
 function drawThrower(aim, held) {
   drawThrowerFigure(THROWER_X, THROWER_Y, held ? 1 : 0);
-  if (held) drawFish(FISH_HOME.x, FISH_HOME.y, aim === null ? 0 : aim - Math.PI / 2, held);
+  const lift = aim === null ? 8 : 6 + 14 * Math.cos(aim);      // held high enough to see the thrower's face; the throw doesn't change
+  if (held) drawFish(FISH_HOME.x, FISH_HOME.y - lift, aim === null ? 0 : aim - Math.PI / 2, looks(held), 1, aim < 0);
 }
 
 // taken: the salmon the thumb has picked up, whose slot is empty
 function drawTray(taken) {
   SALMON.forEach((kind, i) => {
-    if (kind !== taken) drawFish(SLOT_X[i], TRAY.y + 17, 0, kind);
+    if (kind !== taken) drawFish(SLOT_X[i], TRAY.y + 17, 0, looks(kind));
     text(kind.name, SLOT_X[i], TRAY.y + 33, 1, C.ink, 'center', false);
   });
 }
@@ -799,12 +818,12 @@ function drawEffect(e) {
     if (k < 0.5 || Math.floor(e.t * 16) % 2) drawCustomer(e.who, 0, e.kind);
     text('+1', e.who.x, e.who.y - 76 - k * 12, 2, C.yellow, 'center');
   } else if (e.type === 'drop') {                              // spent fish flops to the floor
-    if (k < 0.6 || Math.floor(e.t * 16) % 2) drawFish(e.x, e.y + Math.min(1, k * 3) * e.fall, e.angle, e.kind);
+    if (k < 0.6 || Math.floor(e.t * 16) % 2) drawFish(e.x, e.y + Math.min(1, k * 3) * e.fall, e.angle, e.kind, 1, e.flip);
   } else if (e.type === 'say') {
     text(e.words, Math.max(66, Math.min(W - 66, e.x)), e.y + 24, 2, C.white, 'center');
   } else if (e.type === 'slap') {
     drawSlapStar(e.x, e.y);
-    drawFish(e.x, e.y, e.angle, e.kind);
+    drawFish(e.x, e.y, e.angle, e.kind, 1, e.flip);
     text('SLAP!', Math.max(70, Math.min(W - 70, e.x)), e.textY, 3, C.white, 'center');
   }
 }
@@ -1024,12 +1043,16 @@ function landingSpot(aim, reach) {
   return { x: FISH_HOME.x + Math.sign(aim) * toWall, y: FISH_HOME.y - toWall / Math.abs(Math.tan(aim)) };
 }
 
+let plainKings = pick(CROWN_AFTER);   // green kings to throw before the crowned one; 0 = it's in the tray now
+const looks = kind => kind === KING && plainKings === 0 ? CROWNED : kind;
+
 function throwFish(aim, kind, reach = MAX_REACH) {
   fish = {
-    kind, landY: FISH_HOME.y - reach, tooFar: null,
+    kind, look: looks(kind), flip: aim < 0, landY: FISH_HOME.y - reach, tooFar: null,
     x: FISH_HOME.x, y: FISH_HOME.y, vx: Math.sin(aim) * FISH_SPEED, vy: -Math.cos(aim) * FISH_SPEED,
     angle: aim - Math.PI / 2, spin: aim < 0 ? -FISH_SPIN : FISH_SPIN, bounces: 0,
   };
+  if (kind === KING) plainKings = plainKings === 0 ? pick(CROWN_AFTER) : plainKings - 1;
   hasThrown = true;
   sound.throw();
   sound.flight();
@@ -1058,7 +1081,7 @@ function endFlight() {
 }
 
 function dropFish(fall) {
-  effects.push({ type: 'drop', kind: fish.kind, x: fish.x, y: fish.y, angle: fish.angle, fall, t: 0, life: 0.6 });
+  effects.push({ type: 'drop', kind: fish.look, flip: fish.flip, x: fish.x, y: fish.y, angle: fish.angle, fall, t: 0, life: 0.6 });
 }
 
 function updateFish(dt) {
@@ -1084,7 +1107,7 @@ function updateFish(dt) {
       }
       score++;
       earnBackSlap();
-      effects.push({ type: 'gone', who: customer, kind: fish.kind, t: 0, life: 0.7 });
+      effects.push({ type: 'gone', who: customer, kind: fish.look, t: 0, life: 0.7 });
       removeCustomer(customer);
       endFlight();
       sound.catch();
@@ -1097,7 +1120,7 @@ function updateFish(dt) {
       victim.slapped = true;
       victim.stun = SLAPPED_STOP;
       freeze = slaps >= SLAP_LIMIT ? FINAL_SLAP_FREEZE : SLAP_FREEZE;
-      effects.push({ type: 'slap', kind: fish.kind, x: fish.x, y: fish.y, angle: fish.angle, textY: victim.y - 86, t: 0, life: 0.05 });
+      effects.push({ type: 'slap', kind: fish.look, flip: fish.flip, x: fish.x, y: fish.y, angle: fish.angle, textY: victim.y - 86, t: 0, life: 0.05 });
       dropFish(Math.max(0, victim.y - fish.y));
       endFlight();
       sound.slap();
@@ -1159,7 +1182,7 @@ function renderPlay() {
   if (freeze <= 0) crowd.filter(isStanding).forEach(drawGrumble);
   customers.forEach(drawOrder);
   effects.forEach(drawEffect);
-  if (fish) drawFish(fish.x, fish.y, fish.angle, fish.kind);
+  if (fish) drawFish(fish.x, fish.y, fish.angle, fish.look, 1, fish.flip);
   drawHud();
 
   if (mode === 'title') {
@@ -1175,7 +1198,7 @@ function renderPlay() {
 }
 
 function renderOver() {
-  g.drawImage(sprites.gameover || overLayer, 0, 0);
+  show(sprites.gameover || overLayer);
   const x = 176 + overTime * 40;                               // the thrower trudges out
   if (x < DOOR_X) drawThrowerFigure(x, OVER_FLOOR_Y + 14, 2 + Math.floor(overTime * 4) % 2);
   drawBoss(84, OVER_FLOOR_Y + 24, overTime);
