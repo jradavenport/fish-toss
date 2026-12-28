@@ -24,7 +24,7 @@
 'use strict';
 
 // Shown on the start and game over screens. Raise the last number for each version put online.
-const VERSION = '0.1.22';
+const VERSION = '0.1.23';
 
 // ===========================================================================
 // TUNING. Distances are logical pixels (the world is W x H), times are seconds.
@@ -73,6 +73,7 @@ let ORDER_SCORES = [0, 5, 10];   // score at which the 1st, 2nd and 3rd order ca
 const EXTRA_ARRIVAL_MIN = 0.5, EXTRA_ARRIVAL_MAX = 2;   // seconds before a 2nd or 3rd customer joins
 const CUSTOMER_Y = 128;           // the back row, where the farthest customers stand...
 const CUSTOMER_Y_NEAR = 315;      // ...and the nearest, about halfway to the counter
+const CUSTOMER_BACK_BIAS = 2;     // 1 = spread evenly between them; higher = more of them toward the back
 const CUSTOMER_HIT = { w: 32, h: 46 };    // generous, so catches feel kind
 const CUSTOMER_MARGIN = 28;       // keep this far from the stalls
 const CUSTOMER_GAP = 60;          // between waiting customers, so bubbles don't overlap (61 is the most that always fits)
@@ -90,8 +91,10 @@ const COMPLAIN_TIME = 2.5;        // seconds they stand there complaining, block
 const SNOW_CHANCE = 0.3;          // how many spells are snow rather than rain
 const RAIN_PACE = 1.35;           // walking speed multiplier in a full shower
 let SNOW_PACE = 0.85;           // and in full snow
-const UMBRELLA_CHANCE = 0.6;      // how many showers blow a lost umbrella across the market; it's only decoration
-const UMBRELLA_SPEED = 130, UMBRELLA_SPIN = 3.2;    // to the left, the way the rain slants
+const UMBRELLA_CHANCE = 1;        // how many showers blow a lost umbrella across the market; it's only decoration
+const UMBRELLA_SPEED = 90, UMBRELLA_SPIN = 2.2;     // to the left, the way the rain slants
+const EAGLE_GAP_MIN = 20, EAGLE_GAP_MAX = 45;       // seconds between eagles gliding over the mountains, in dry weather
+const EAGLE_SPEED = 48, EAGLE_Y = 43;
 const WEATHER_GAP_MIN = 25, WEATHER_GAP_MAX = 60;   // dry seconds between spells
 const WEATHER_LENGTH_MIN = 10, WEATHER_LENGTH_MAX = 20;
 const WEATHER_FADE = 2;           // seconds to build up and to die away
@@ -328,6 +331,7 @@ const ART = {
   'fish-king-special': { wide: 48, ax: 0.5, ay: 0.5 },
   'fish-coho':         { wide: 43, ax: 0.5, ay: 0.5 },
   'fish-pink':         { wide: 38, ax: 0.5, ay: 0.5 },
+  eagle:               { wide: 25, ax: 0.5, ay: 0.5 },
   umbrella:            { wide: 42, ax: 0.5, ay: 0.5 },
   'word-king':         { wide: 32, ax: 0.5, ay: 0.5 },
   'word-coho':         { wide: 32, ax: 0.5, ay: 0.5 },
@@ -744,11 +748,18 @@ function drawGlimmer(sun, time) {
   g.globalAlpha = 1;
 }
 
+// Behind the weather's fog, and behind any customer's bubble
+function drawEagle() {
+  if (!eagle || !sprites.eagle) return;
+  const { x, dir, t } = eagle, tilt = Math.sin(t * 0.9) * 0.1;
+  drawScan('eagle', x, EAGLE_Y + Math.sin(t * 1.3) * 3, dir > 0 ? tilt : Math.PI - tilt, dir < 0);   // drawn facing right
+}
+
 // Tumbles along in hops and gusts. Drawn under the crowd, so it never hides anyone.
 function drawUmbrella() {
   if (!umbrella || umbrella.wait > 0 || !sprites.umbrella) return;
   const { x, y, t } = umbrella;
-  drawScan('umbrella', x, y - Math.abs(Math.sin(t * 3.1)) * 16, 0.5 - t * UMBRELLA_SPIN + Math.sin(t * 4) * 0.35);
+  drawScan('umbrella', x, y - Math.abs(Math.sin(t * 2.2)) * 16, 0.5 - t * UMBRELLA_SPIN + Math.sin(t * 4) * 0.35);
 }
 
 function drawWetGround(wet, time) {
@@ -819,15 +830,29 @@ function drawMuteButton() {
   }
 }
 
+// One slap mark. Catches clear it from the top down; the part just cleared shows green for a moment.
+const X_TOP = 5, X_SIZE = 18;
+function drawSlapMark(x, i) {
+  const band = (from, to, color) => {                          // the slice of the X between two heights, 0 top to 1 bottom
+    const top = art(X_TOP + X_SIZE * from), bottom = art(X_TOP + X_SIZE * to);
+    if (bottom <= top) return;
+    g.save();
+    g.beginPath(); g.rect(0, top, AW, bottom - top); g.clip();
+    const a = X_TOP + 2, z = X_TOP + X_SIZE - 4;
+    line(x - 6, a, x + 6, z, 4, color);
+    line(x + 6, a, x - 6, z, 4, color);
+    g.restore();
+  };
+  const gone = i >= slaps ? 1 : i === slaps - 1 && SLAP_EARN_BACK ? earned / SLAP_EARN_BACK : 0;
+  band(0, gone, '#3b4259');
+  band(gone, 1, C.red);
+  const cleared = effects.find(e => e.type === 'cleared' && e.slot === i);
+  if (cleared && cleared.to <= gone) band(cleared.from, cleared.to, C.green);
+}
+
 function drawHud() {
   text(score, 10, 6, 2, C.white);
-  for (let i = 0; i < SLAP_LIMIT; i++) {
-    const x = W - 20 - (SLAP_LIMIT - 1 - i) * 22, empty = '#3b4259';
-    const forgiven = effects.find(e => e.type === 'forgiven' && e.slot === i);
-    const col = i < slaps ? C.red : forgiven && Math.floor(forgiven.t * 10) % 2 === 0 ? C.green : empty;
-    line(x - 5, 9, x + 5, 19, 4, i === slaps - 1 && earned ? empty : col);   // half gone: on its way to being earned back
-    line(x + 5, 9, x - 5, 19, 4, col);
-  }
+  for (let i = 0; i < SLAP_LIMIT; i++) drawSlapMark(W - 16 - (SLAP_LIMIT - 1 - i) * 22, i);
 }
 
 // A speech bubble of unprintable words over anyone who has stopped to be angry
@@ -904,6 +929,7 @@ let pace;                         // everyone's walking speed multiplier, set by
 let weather;                      // { kind, on, left, wet }: 'rain' or 'snow', seconds left in this spell, how heavy it is
 let queued = null;                // the salmon tapped to throw next, waiting in the thrower's hands
 let umbrella = null;              // { wait, t, x, y }: seconds until it blows in, seconds since, and where it is
+let eagle, eagleIn;               // { x, dir, t } while one is gliding by, and seconds until the next
 let drag = null;                  // { id, kind, fromTray, x0, y0, x, y, aimX, aimY, fullPull } while the thumb is down
 
 const rand = (a, b) => a + Math.random() * (b - a);
@@ -919,6 +945,7 @@ function pickRow(rows) {
 function newGame() {
   if (weather && weather.on && weather.kind === 'rain') sound.rainEnd();
   umbrella = null;
+  eagle = null; eagleIn = rand(4, EAGLE_GAP_MIN);
   weather = { kind: 'rain', on: false, left: rand(0, WEATHER_GAP_MAX), wet: 0 };   // the first spell may come early
   mode = 'play';
   score = slaps = earned = 0;                                  // earned: catches so far toward losing a slap
@@ -943,7 +970,7 @@ function addCustomer() {
   if (!spots.length) return;
   if (!customers.length) blockedFor = clearFor = 0;
   customers.push({
-    x: pick(spots), y: rand(CUSTOMER_Y, CUSTOMER_Y_NEAR), skin: pick(SKINS), hair: pick(HAIRS), wants: pick(SALMON), patience: CUSTOMER_PATIENCE,
+    x: pick(spots), y: CUSTOMER_Y + (CUSTOMER_Y_NEAR - CUSTOMER_Y) * Math.random() ** CUSTOMER_BACK_BIAS, skin: pick(SKINS), hair: pick(HAIRS), wants: pick(SALMON), patience: CUSTOMER_PATIENCE,
   });
   arriveIn = rand(EXTRA_ARRIVAL_MIN, EXTRA_ARRIVAL_MAX);
 }
@@ -983,10 +1010,21 @@ function updateWeather(dt) {
     w.left = w.on ? rand(WEATHER_LENGTH_MIN, WEATHER_LENGTH_MAX) : rand(WEATHER_GAP_MIN, WEATHER_GAP_MAX);
     if (w.kind === 'rain') { if (w.on) sound.rain(); else sound.rainEnd(); }
     if (w.on && w.kind === 'rain' && Math.random() < UMBRELLA_CHANCE)
-      umbrella = { wait: rand(WEATHER_FADE, w.left - 3), t: 0, x: W + 30, y: rand(170, 420) };
+      umbrella = { wait: rand(WEATHER_FADE, w.left - 5), t: 0, x: W + 30, y: rand(170, 420) };
   }
   w.wet = Math.max(0, Math.min(1, w.wet + (w.on ? dt : -dt) / WEATHER_FADE));
   pace = 1 + ((w.kind === 'snow' ? SNOW_PACE : RAIN_PACE) - 1) * w.wet;   // eases in and out with the weather
+}
+
+function updateEagle(dt) {
+  if (eagle) {
+    eagle.t += dt;
+    eagle.x += eagle.dir * EAGLE_SPEED * dt;
+    if (eagle.x < -20 || eagle.x > W + 20) { eagle = null; eagleIn = rand(EAGLE_GAP_MIN, EAGLE_GAP_MAX); }
+  } else if (weather.wet === 0 && !weather.on && (eagleIn -= dt) <= 0) {
+    const dir = pick([-1, 1]);
+    eagle = { x: dir > 0 ? -20 : W + 20, dir, t: 0 };
+  }
 }
 
 function updateUmbrella(dt) {
@@ -1097,7 +1135,7 @@ const looks = kind => kind === KING && plainKings === 0 ? CROWNED : kind;
 
 function throwFish(aim, kind, reach = MAX_REACH) {
   fish = {
-    kind, look: looks(kind), flip: aim < 0, landY: FISH_HOME.y - reach, tooFar: null,
+    kind, look: looks(kind), flip: aim < 0, landY: FISH_HOME.y - reach, tooFar: null, refusedBy: null,
     x: FISH_HOME.x, y: FISH_HOME.y, vx: Math.sin(aim) * FISH_SPEED, vy: -Math.cos(aim) * FISH_SPEED,
     angle: aim - Math.PI / 2, spin: aim < 0 ? -FISH_SPIN : FISH_SPIN, bounces: 0,
   };
@@ -1116,10 +1154,12 @@ function touches(x, footY, box) {
 
 // Catches only count while there's a slap to work off
 function earnBackSlap() {
-  if (!slaps || !SLAP_EARN_BACK || ++earned < SLAP_EARN_BACK) return;
+  if (!slaps || !SLAP_EARN_BACK) return;
+  effects = effects.filter(e => e.type !== 'cleared');
+  effects.push({ type: 'cleared', slot: slaps - 1, from: earned / SLAP_EARN_BACK, to: (earned + 1) / SLAP_EARN_BACK, t: 0, life: 0.9 });
+  if (++earned < SLAP_EARN_BACK) return;
   earned = 0;
   slaps--;
-  effects.push({ type: 'forgiven', slot: slaps, t: 0, life: 0.9 });
   sound.slapForgiven();
 }
 
@@ -1127,6 +1167,18 @@ function endFlight() {
   fish = null;
   reload = RELOAD_TIME;
   sound.flightEnd();
+}
+
+function refuse(c) {
+  effects.push({ type: 'say', words: 'NOPE', x: c.x, y: c.y, t: 0, life: 0.7 });
+  sound.wrongFish();
+}
+
+// Nobody was hit. If it went over someone who hadn't ordered it, they say so now.
+function missed(fall) {
+  if (fish.refusedBy) refuse(fish.refusedBy);
+  dropFish(fall);
+  endFlight();
 }
 
 function dropFish(fall) {
@@ -1140,7 +1192,11 @@ function updateFish(dt) {
     fish.x += fish.vx * dt / n;
     fish.y += fish.vy * dt / n;
 
-    let customer = customers.find(c => touches(c.x, c.y, CUSTOMER_HIT));
+    // It passes over anyone who didn't order it if someone else did, so the right fish is never refused by a neighbor
+    const ordered = customers.some(c => c.wants === fish.kind);
+    const touching = customers.filter(c => touches(c.x, c.y, CUSTOMER_HIT));
+    let customer = touching.find(c => c.wants === fish.kind);
+    if (!customer && touching.length) { if (ordered) fish.refusedBy ||= touching[0]; else customer = touching[0]; }
     if (fish.tooFar && customer !== fish.tooFar) {             // it has sailed right over someone's head
       effects.push({ type: 'say', words: 'TOO FAR', x: fish.tooFar.x, y: fish.tooFar.y, t: 0, life: 0.7 });
       fish.tooFar = null;
@@ -1148,10 +1204,9 @@ function updateFish(dt) {
     if (customer && PULL_POWER && fish.y - fish.landY > OVERTHROW) { fish.tooFar = customer; customer = null; }
     if (customer) {
       if (fish.kind !== customer.wants) {                      // they refuse it, and keep waiting
-        effects.push({ type: 'say', words: 'NOPE', x: customer.x, y: customer.y, t: 0, life: 0.7 });
+        refuse(customer);
         dropFish(16);
         endFlight();
-        sound.wrongFish();
         return;
       }
       score++;
@@ -1166,6 +1221,7 @@ function updateFish(dt) {
     const victim = crowd.find(p => touches(p.x, p.y, PERSON_HIT));
     if (victim) {
       slaps++;
+      earned = 0;                                              // a part-cleared X fills back up as well
       victim.slapped = true;
       victim.stun = SLAPPED_STOP;
       freeze = slaps >= SLAP_LIMIT ? FINAL_SLAP_FREEZE : SLAP_FREEZE;
@@ -1178,13 +1234,13 @@ function updateFish(dt) {
 
     const left = STALL_W + FISH_RADIUS, right = W - left;
     if ((fish.x < left && fish.vx < 0) || (fish.x > right && fish.vx > 0)) {
-      if (fish.bounces >= MAX_BOUNCES) { dropFish(14); endFlight(); return; }
+      if (fish.bounces >= MAX_BOUNCES) { missed(14); return; }
       fish.bounces++;
       fish.vx *= -1;
       fish.spin *= -1;
     }
-    if (fish.y < BACK_WALL_Y + FISH_RADIUS) { dropFish(16); endFlight(); return; }
-    if (PULL_POWER && fish.y <= fish.landY) { dropFish(6); endFlight(); return; }   // fell short
+    if (fish.y < BACK_WALL_Y + FISH_RADIUS) { missed(16); return; }
+    if (PULL_POWER && fish.y <= fish.landY) { missed(6); return; }   // fell short
   }
 }
 
@@ -1204,6 +1260,7 @@ function update(dt) {
   reload -= dt;
   updateWeather(dt);
   updateUmbrella(dt);
+  updateEagle(dt);
   updateRelief(dt);
   updateCrowd(dt);
   if (fish) updateFish(dt);
@@ -1219,6 +1276,7 @@ function renderPlay() {
   show(sprites.background || floorLayer);
   const { wet } = weather, snowing = weather.kind === 'snow';
   if (wet < 1) drawGlimmer(1 - wet, clock);
+  drawEagle();
   if (wet > 0) { if (snowing) drawSnowyGround(wet); else drawWetGround(wet, clock); }
   drawUmbrella();
   [...customers, ...crowd].sort((a, b) => a.y - b.y).forEach(p => p.wants ? drawCustomer(p, clock, null) : drawPasserby(p));
@@ -1288,7 +1346,8 @@ addEventListener('pointerdown', e => {
   if (p.y < MUTE_BUTTON.h && Math.abs(p.x - MUTE_BUTTON.x) < MUTE_BUTTON.w / 2) { tap = null; toggleMute(); return; }
   tap = mode === 'play' ? null : { id: e.pointerId, ...p };
   if (tap || drag) return;                                     // one thumb only
-  const onTray = p.y >= TRAY.y - SLOT_GRAB_PAD && p.y <= TRAY.y + TRAY.h + SLOT_GRAB_PAD;
+  const pad = queued ? 0 : SLOT_GRAB_PAD;                      // with a fish in hand, a drag from near the tray shouldn't swap it
+  const onTray = p.y >= TRAY.y - pad && p.y <= TRAY.y + TRAY.h + pad;
   const slot = onTray ? SLOT_X.findIndex(x => Math.abs(p.x - x) <= SLOT_W / 2) : -1;
   const kind = SALMON[slot] || queued;                         // with a fish in hand, a drag can start anywhere
   if (!kind) return;
