@@ -28,13 +28,19 @@
 'use strict';
 
 // Shown on the start and game over screens. Raise the last number for each version put online.
-const VERSION = '0.1.37';
+const VERSION = '0.1.38';
 
 // ===========================================================================
 // TUNING. Distances are logical pixels (the world is W x H), times are seconds.
 // ===========================================================================
 const W = 360, H = 640;
 const PIXEL = 2;                  // size of one chunky art pixel, in logical pixels
+
+// Sizes, as multiples of the widths in the ART table. If you change PEOPLE_SIZE, run crowd-check.js: bigger people block more shots.
+const PEOPLE_SIZE = 1.5;
+const FISH_SIZE = 1.25;           // except in the speech bubbles
+const CART_SIZE = 1.3;            // the lemonade cart and its man, who are farther away
+const STRIDE = 11 * PEOPLE_SIZE;  // distance walked per step
 
 // Throwing
 const FISH_SPEED = 520;
@@ -57,14 +63,15 @@ const MAX_AIM_ANGLE = 65;         // degrees either side of straight up; a drag 
 const AIM_STUB_START = 46, AIM_STUB_MIN = 12, AIM_STUB_MAX = 56;   // the stub grows with the pull
 
 // Crowd
-const ROWS = [190, 240, 290, 340, 390];   // floor line (feet) of each row
-const ROW_WEIGHTS = [1, 1, 1, 1, 0.5];     // how busy each row is; the bottom one blocks the most angles
+const ROWS = [200, 255, 310, 375];   // floor line (feet) of each row
+const ROW_WEIGHTS = [1, 1, 1, 0.5];     // how busy each row is; the bottom one blocks the most angles
 const CROWD_SPEED_MIN = 40, CROWD_SPEED_MAX = 85;
-const SPAWN_INTERVAL = 0.5;       // average seconds between passers-by, all rows together
+const SPAWN_INTERVAL = 0.7;       // average seconds between passers-by, all rows together
 const SPAWN_JITTER = 0.5;         // +/- fraction of the interval
-const SPAWN_GAP = 44;             // keep a row's entrance clear by this much
+const SPAWN_GAP = 66;             // keep a row's entrance clear by this much
 const CROWD_WARMUP = 8;           // seconds of crowd simulated before play starts
-const PERSON_HIT = { w: 14, h: 42 };
+const OFF_EDGE = 12;              // they start and finish this far off the side, so the stalls hide all of them
+const PERSON_HIT = { w: 14 * PEOPLE_SIZE, h: 42 * PEOPLE_SIZE };
 
 // Crowd relief: if there's been no clear shot for a moment, nobody new enters until one opens.
 // Check the effect of any crowd change with: node crowd-check.js
@@ -75,10 +82,10 @@ const CLEAR_WINDOW = 0.35;        // ...and stays open this long, so a person ca
 // Customers
 let ORDER_SCORES = [0, 5, 10];   // score at which the 1st, 2nd and 3rd order can wait at once
 const EXTRA_ARRIVAL_MIN = 0.5, EXTRA_ARRIVAL_MAX = 2;   // seconds before a 2nd or 3rd customer joins
-const CUSTOMER_Y = 128;           // the back row, where the farthest customers stand...
+const CUSTOMER_Y = 154;           // the back row, where the farthest customers stand...
 const CUSTOMER_Y_NEAR = 315;      // ...and the nearest, about halfway to the counter
 const CUSTOMER_BACK_BIAS = 2;     // 1 = spread evenly between them; higher = more of them toward the back
-const CUSTOMER_HIT = { w: 32, h: 46 };    // generous, so catches feel kind
+const CUSTOMER_HIT = { w: 32 * PEOPLE_SIZE, h: 46 * PEOPLE_SIZE };    // generous, so catches feel kind
 const CUSTOMER_MARGIN = 28;       // keep this far from the stalls
 const CUSTOMER_GAP = 60;          // between waiting customers, so bubbles don't overlap (61 is the most that always fits)
 const CUSTOMER_MIN_MOVE = 70;     // a new customer keeps this far from a spot that was just vacated...
@@ -86,7 +93,7 @@ const VACATED_TIME = 0.7;         // ...for this many seconds
 let CUSTOMER_PATIENCE = 10;     // seconds before a customer gives up and leaves
 const PATIENCE_WARNING = 3;       // the bubble flashes for the last few seconds
 const FED_UP_SPEED = 75;          // how fast they walk forward to complain, and storm off after
-const COMPLAIN_ROWS = ROWS.slice(0, 4);   // rows they may come forward to: one of the next two ahead of them
+const COMPLAIN_ROWS = ROWS;        // rows they may come forward to: one of the next two ahead of them
 const COMPLAIN_STEP = 25;         // but at least this far
 const STOMP_SPEED = 90;           // how fast angry people stamp their feet
 const COMPLAIN_TIME = 2.5;        // seconds they stand there complaining, blocking shots
@@ -101,7 +108,7 @@ const EAGLE_GAP_MIN = 20, EAGLE_GAP_MAX = 45;       // seconds between eagles gl
 const EAGLE_SPEED = 48, EAGLE_Y = 43;
 const CUP_GAP_MIN = 20, CUP_GAP_MAX = 50, CUP_SPEED = 75;      // a coffee cup blowing across, in dry weather; decoration too
 const CART_GAP_MIN = 40, CART_GAP_MAX = 80, CART_SPEED = 22;   // the lemonade cart, along the back wall behind everyone; only in the sun
-const CART_Y = 117;
+const CART_Y = 138;
 const FERRY_GAP_MIN = 40, FERRY_GAP_MAX = 80, FERRY_SPEED = 10, FERRY_Y = 67;       // a ferry crossing the bay, in any weather; decoration too
 const WEATHER_GAP_MIN = 25, WEATHER_GAP_MAX = 60;   // dry seconds between spells
 const WEATHER_LENGTH_MIN = 10, WEATHER_LENGTH_MAX = 20;
@@ -129,7 +136,7 @@ const GAME_OVER_LOCK = 0.7;       // ignore taps this long so a stray one doesn'
 const STALL_W = 30;               // side stalls, which are the walls
 const BACK_WALL_Y = 78;
 const THROWER_X = W / 2, THROWER_Y = 494;
-const FISH_HOME = { x: THROWER_X, y: 440 };         // where a held fish is thrown from
+const FISH_HOME = { x: THROWER_X, y: THROWER_Y - 54 * PEOPLE_SIZE };         // where a held fish is thrown from
 const TRAY = { y: 510, h: 48 };                     // the ice tray holding the salmon
 const SLOT_X = [82, 180, 278], SLOT_W = 98;         // one slot per salmon
 const SLOT_GRAB_PAD = 14;                           // extra thumb room above and below the tray
@@ -205,7 +212,7 @@ const CAST = {
   kid:    { up: 'customer-up', walk: ['customer-walk-1', 'customer-walk-2'], shout: 65 },
   coffee: { up: 'coffee-up', walk: ['coffee-walk-1', 'coffee-walk-2'], hit: 'coffee-spill', left: true, shout: 73 },
   woman:  { up: 'woman-up', walk: ['woman-walk-1', 'woman-walk-2'], hit: 'woman-up', shout: 71 },
-  dog:    { walk: ['dogwalk-1', 'dogwalk-2'], shout: 71, leads: 22 },    // a man and his dog; only the man can be hit. The dog leads by this much more than a stall hides
+  dog:    { walk: ['dogwalk-1', 'dogwalk-2'], shout: 71, leads: 34 },    // a man and his dog; only the man can be hit. The dog leads by this much more than a stall hides
 };
 const CUSTOMER_CAST = ['kid', 'coffee', 'woman'];             // equally likely
 const PASSERBY_CAST = { woman: 0.3, kid: 0.3, coffee: 0.2, dog: 0.2 };   // the share of each, adding up to 1
@@ -504,6 +511,31 @@ const outfits = new Map(), OUTFITS_KEPT = 60;
 
 // A copy of a scanned person with the marker colors swapped. The edges are blends with the ink, so this goes by
 // the mix of red, green and blue rather than the exact color, and keeps how dark each pixel is.
+// Which pixels of a drawing are in which marker color, and how dark. Worked out once for each drawing,
+// because reading a picture back is slow enough to make the game stutter.
+const marked = {};
+function markersIn(name) {
+  if (marked[name]) return marked[name];
+  const { width, height } = sprites[name], c = document.createElement('canvas');
+  c.width = width; c.height = height;
+  const cg = c.getContext('2d', { willReadFrequently: true });
+  cg.drawImage(sprites[name], 0, 0);
+  const pixels = cg.getImageData(0, 0, width, height).data, part = new Uint8Array(width * height), shade = new Float32Array(width * height);
+  const markers = Object.keys(MARKERS).map(p => rgb(MARKERS[p][0]));
+  for (let k = 0; k < part.length; k++) {
+    const i = k * 4, most = Math.max(pixels[i], pixels[i + 1], pixels[i + 2]);
+    if (most < 50) continue;                                   // ink
+    const m = markers.findIndex(from => {
+      const top = Math.max(...from);
+      return [0, 1, 2].every(j => Math.abs(pixels[i + j] / most - from[j] / top) <= 0.09);
+    });
+    if (m < 0) continue;
+    part[k] = m + 1;
+    shade[k] = Math.min(1, most / Math.max(...markers[m]));
+  }
+  return marked[name] = { pixels, part, shade };
+}
+
 function dressed(name, colors) {
   const key = [name, ...Object.keys(MARKERS).map(p => colors[p])].join();
   let c = outfits.get(key);
@@ -519,19 +551,13 @@ function dressed(name, colors) {
   const cg = c.getContext('2d');
   cg.drawImage(img, 0, 0);
   try {
-    const data = cg.getImageData(0, 0, c.width, c.height), px = data.data;
-    const parts = Object.keys(MARKERS).filter(p => colors[p]).map(p => ({ from: rgb(MARKERS[p][0]), to: rgb(colors[p]) }));
-    for (let i = 0; i < px.length; i += 4) {
-      const most = Math.max(px[i], px[i + 1], px[i + 2]);
-      if (most < 50) continue;                                 // ink
-      for (const { from, to } of parts) {
-        const top = Math.max(...from);
-        if ([0, 1, 2].some(j => Math.abs(px[i + j] / most - from[j] / top) > 0.09)) continue;
-        for (let j = 0; j < 3; j++) px[i + j] = to[j] * Math.min(1, most / top);
-        break;
-      }
+    const { pixels, part, shade } = markersIn(name), px = pixels.slice();
+    const to = Object.keys(MARKERS).map(p => colors[p] && rgb(colors[p]));
+    for (let k = 0; k < part.length; k++) {
+      const color = part[k] && to[part[k] - 1];
+      if (color) for (let j = 0; j < 3; j++) px[k * 4 + j] = color[j] * shade[k];
     }
-    cg.putImageData(data, 0, 0);
+    cg.putImageData(new ImageData(px, c.width, c.height), 0, 0);
   } catch { /* opened as a plain file: everyone wears the marker colors */ }
   return c;
 }
@@ -678,8 +704,8 @@ function text(str, x, y, size, color, align = 'left', shadow = true) {
 // ===========================================================================
 
 // angle: 0 points right, -PI/2 points up. flip: belly on the other side, so a fish pointing left is the right way up
-function drawFish(x, y, angle, kind = COHO, scale = 1, flip = false) {
-  if (sprites[kind.art] && scale === 1) { drawScan(kind.art, x, y, angle, flip); return; }
+function drawFish(x, y, angle, kind = COHO, scale = 1, flip = false, size = FISH_SIZE) {
+  if (sprites[kind.art] && scale === 1) { drawScan(kind.art, x, y, angle, flip, size); return; }
   const s = scale * kind.size, c = Math.cos(angle), n = Math.sin(angle);
   const at = (px, py) => [x + (px * c - py * n) * s, y + (px * n + py * c) * s];
   const body = [], back = [];
@@ -760,12 +786,12 @@ function castOf(p) {
   return who && [who.up, who.hit, ...who.walk].every(n => !n || sprites[n]) ? who : null;
 }
 function drawPasserby(p) {
-  const frame = Math.floor(p.walked / 11) % 2, flip = p.dir < 0;
+  const frame = Math.floor(p.walked / STRIDE) % 2, flip = p.dir < 0;
   const who = castOf(p);
   if (who) {
     const hit = p.stun > 0 && who.hit, mirror = !hit || hit !== who.up ? (p.dir > 0) === !!who.left : false;
     const lag = who.leads ? Math.max(0, who.leads - p.walked / 2) * p.dir : 0;      // so the dog comes out from behind the stall, not out of thin air
-    drawScan(hit || who.walk[frame], p.x - lag, p.y - (hit ? frame * 1.5 : 0), mirror ? Math.PI : 0, mirror, 1, null,
+    drawScan(hit || who.walk[frame], p.x - lag, p.y - (hit ? frame * 1.5 : 0), mirror ? Math.PI : 0, mirror, PEOPLE_SIZE, null,
       { ...p, skin: p.slapped || p.fedUp ? C.red : p.skin });
     return;
   }
@@ -785,28 +811,28 @@ function drawCustomer(c, time, served) {
   const who = (castOf(c) || CAST.kid).up;
   if (sprites[who]) {                                // bounces and sways to get attention
     const sway = served ? 0 : Math.sin(time * 9 + c.x) * 0.05;
-    drawScan(who, c.x, c.y - (served ? 0 : Math.abs(Math.sin(time * 9 + c.x)) * 2.5), sway, false, 1, null, c);
+    drawScan(who, c.x, c.y - (served ? 0 : Math.abs(Math.sin(time * 9 + c.x)) * 2.5), sway, false, PEOPLE_SIZE, null, c);
   } else if (!drawSprite('customer', served ? 2 : wave, c.x, c.y, { colors: { skin: c.skin, hair: c.hair } })) {
     drawFigure(c.x, c.y, {
       shirt: c.shirt, hair: c.hair, skin: c.skin, pants: c.pants,
       left: up ? [-11, -14] : [-13, -7], right: up ? [11, -14] : [13, -7],
     });
   }
-  if (served) drawFish(c.x, c.y - 55, 0, served);
+  if (served) drawFish(c.x, c.y - 55 * PEOPLE_SIZE, 0, served);
 }
 
 // What the customer wants, with their patience running down underneath
 function drawOrder(c) {
   const left = Math.max(0, c.patience / CUSTOMER_PATIENCE), late = c.patience < PATIENCE_WARNING;
   const paper = late && Math.floor(c.patience * 5) % 2 ? C.yellow : C.white;
-  const x = c.x - 27, y = Math.max(28, c.y - 105);             // not up under the score
+  const x = c.x - 27, y = Math.max(28, c.y - 53 - 52 * PEOPLE_SIZE);             // not up under the score
   if (sprites[c.bubble]) drawScan(c.bubble, c.x, y, 0, false, 1, paper === C.yellow ? paper : null);
   else {
     rect(x, y + 2, 54, 40, paper);
     rect(x + 2, y, 50, 44, paper);
     poly([[c.x - 5, y + 44], [c.x + 5, y + 44], [c.x, y + 52]], paper);
   }
-  drawFish(c.x, y + 12, 0, c.wants);
+  drawFish(c.x, y + 12, 0, c.wants, 1, false, 1);
   drawName(c.wants, c.x, y + 23);
   rect(x + 5, y + 36, 44, 4, C.grey);
   if (left > 0) rect(x + 5, y + 36, 44 * left, 4, late ? C.red : C.green);
@@ -830,7 +856,7 @@ function drawThrowerFigure(x, y, frame, size = 1) {
 
 // held: the salmon in hand, if any
 function drawThrower(aim, held) {
-  drawThrowerFigure(THROWER_X, THROWER_Y, held ? 1 : 0);
+  drawThrowerFigure(THROWER_X, THROWER_Y, held ? 1 : 0, PEOPLE_SIZE);
   const lift = aim === null ? 13 : 11 + 14 * Math.cos(aim);     // held high enough to see the thrower's face; the throw doesn't change
   if (held) drawFish(FISH_HOME.x, FISH_HOME.y - lift, aim === null ? 0 : aim - Math.PI / 2, looks(held), 1, aim < 0);
 }
@@ -971,8 +997,8 @@ function drawCup() {
 function drawCart() {
   if (!cart || !sprites['lemonade-cart'] || !sprites['lemonade-man-1'] || !sprites['lemonade-man-2']) return;
   const { x, t } = cart, step = Math.floor(t * 2.6) % 2;
-  drawScan('lemonade-cart', x, CART_Y - 0.6 - (step ? 0.5 : 0));
-  drawScan(`lemonade-man-${step + 1}`, x + 0.9, CART_Y);
+  drawScan('lemonade-cart', x, CART_Y - 0.6 - (step ? 0.5 : 0), 0, false, CART_SIZE);
+  drawScan(`lemonade-man-${step + 1}`, x + 0.9 * CART_SIZE, CART_Y, 0, false, CART_SIZE);
 }
 
 function drawWetGround(wet, time) {
@@ -1105,17 +1131,17 @@ const SWEARS = ['swear-at', 'swear-hash', 'swear-and', 'swear-dollar'];
 // Unprintable words over anyone who has stopped to be angry: a bare !?! from the slapped, and a
 // speech bubble that rants through the symbols from a customer who gave up
 function drawGrumble(p) {
-  const bob = Math.floor(p.walked / 11) % 2 * 2;
-  if (p.stun > 0 && sprites.shout) { drawScan('shout', p.x, p.y - (castOf(p) || CAST.kid).shout - bob); return; }
+  const bob = Math.floor(p.walked / STRIDE) % 2 * 2;
+  if (p.stun > 0 && sprites.shout) { drawScan('shout', p.x, p.y - (castOf(p) || CAST.kid).shout * PEOPLE_SIZE - bob); return; }
   if (!(p.stun > 0) && sprites[p.bubble] && sprites.shout && SWEARS.every(s => sprites[s])) {
-    const y = p.y - 97 - bob, beat = Math.floor(p.walked / 44);
+    const y = p.y - 45 - 52 * PEOPLE_SIZE - bob, beat = Math.floor(p.walked / 44);
     drawScan(p.bubble, p.x, y, 0, false, 0.8);
     if (beat % 3 === 2) drawScan('shout', p.x, y + 17.5, 0, false, 0.85);
     else for (let i = 0; i < 3; i++) drawScan(SWEARS[(beat + i) % 4], p.x + (i - 1) * 13, y + 17);
     return;
   }
   const words = p.stun > 0 ? '!!' : '#@!', half = p.stun > 0 ? 8 : 18;
-  const y = p.y - 70 - Math.floor(p.walked / 11) % 2 * 2;
+  const y = p.y - 70 - Math.floor(p.walked / STRIDE) % 2 * 2;
   rect(p.x - half, y, half * 2, 18, C.white);
   poly([[p.x - 3, y + 18], [p.x + 3, y + 18], [p.x, y + 23]], C.white);
   text(words, p.x + 1, y + 4, 1, C.red, 'center', false);
@@ -1135,7 +1161,7 @@ function drawEffect(e) {
   const k = e.t / e.life;
   if (e.type === 'gone') {                                     // served customer blinks out
     if (k < 0.5 || Math.floor(e.t * 16) % 2) drawCustomer(e.who, 0, e.kind);
-    if (!drawNumber('+1', e.who.x, e.who.y - 67 - k * 12, 1, C.yellow, true)) text('+1', e.who.x, e.who.y - 76 - k * 12, 2, C.yellow, 'center');
+    if (!drawNumber('+1', e.who.x, e.who.y - 15 - 52 * PEOPLE_SIZE - k * 12, 1, C.yellow, true)) text('+1', e.who.x, e.who.y - 76 - k * 12, 2, C.yellow, 'center');
   } else if (e.type === 'drop') {                              // spent fish flops to the floor
     if (k < 0.6 || Math.floor(e.t * 16) % 2) drawFish(e.x, e.y + Math.min(1, k * 3) * e.fall, e.angle, e.kind, 1, e.flip);
   } else if (e.type === 'say') {
@@ -1374,7 +1400,7 @@ function pickCast() {
 }
 
 function spawnPasserby() {
-  const dir = pick([-1, 1]), x = dir > 0 ? 0 : W;              // starts hidden behind a stall
+  const dir = pick([-1, 1]), x = dir > 0 ? -OFF_EDGE : W + OFF_EDGE;              // starts hidden behind a stall
   const free = ROWS.filter(y => !crowd.some(p => p.row === y && Math.abs(p.x - x) < SPAWN_GAP));
   if (!free.length) return;
   const row = pickRow(free), cast = pickCast();
@@ -1428,7 +1454,7 @@ function updateCrowd(dt) {
     else p.x += p.dir * p.speed * pace * dt;
     p.walked += p.speed * pace * dt;
   }
-  crowd = crowd.filter(p => p.x >= 0 && p.x <= W);
+  crowd = crowd.filter(p => p.x >= -OFF_EDGE && p.x <= W + OFF_EDGE);
 }
 
 // The aim follows the thumb gently for small moves and closely for big ones
@@ -1569,7 +1595,7 @@ function updateFish(dt) {
       victim.slapped = true;
       victim.stun = SLAPPED_STOP;
       freeze = strikes >= SLAP_LIMIT ? FINAL_SLAP_FREEZE : SLAP_FREEZE;
-      effects.push({ type: 'slap', pow: pick([0, 1]), kind: fish.look, flip: fish.flip, x: fish.x, y: fish.y, angle: fish.angle, textY: victim.y - 86, t: 0, life: 0.05 });
+      effects.push({ type: 'slap', pow: pick([0, 1]), kind: fish.look, flip: fish.flip, x: fish.x, y: fish.y, angle: fish.angle, textY: victim.y - 44 - PERSON_HIT.h, t: 0, life: 0.05 });
       dropFish(Math.max(0, victim.y - fish.y));
       endFlight();
       sound.slap();
@@ -1823,6 +1849,9 @@ function loadingFrame() {
 loadingFrame();
 const pause = seconds => new Promise(done => setTimeout(done, seconds * 1000));
 Promise.all([Promise.race([artLoaded, pause(LOADING_LIMIT)]), pause(LOADING_MIN)]).then(() => {
+  try {                                                        // ready before play, so nobody's entrance stutters
+    for (const { up, walk, hit } of Object.values(CAST)) for (const name of new Set([up, ...walk, hit])) if (sprites[name]) markersIn(name);
+  } catch { /* opened as a plain file */ }
   mode = 'title';
   requestAnimationFrame(now => { last = now; loop(now); });
 });
