@@ -34,12 +34,17 @@ Frames sit side by side, left to right.
 | sound-on.png, sound-off.png | any size | 1: the mute button |
 | customer-up.png | any size | 1: waiting customer, feet at the bottom edge; marker colors below |
 | customer-walk-1.png, customer-walk-2.png | any size | 1: a customer who gave up, walking right; marker colors below |
-| coffee-up.png, coffee-walk-1.png, coffee-walk-2.png, coffee-spill.png | any size | 1: the coffee drinker, a customer or passer-by, walking left; spills when slapped; marker colors below |
+| coffee-up.png, coffee-walk-1.png, coffee-walk-3.png, coffee-walk-4.png, coffee-spill.png | any size | 1: the coffee drinker, a customer or passer-by, walking left; spills when slapped; marker colors below |
 | woman-up.png, woman-walk-1.png, woman-walk-2.png | any size | 1: a customer or passer-by, walking right; hands up to order or when slapped; marker colors below |
-| dogwalk-1.png, dogwalk-2.png | any size | 1: a man walking his dog, to the right; the dog is in the hair marker color |
+| dogwalk-1.png to dogwalk-3.png | any size | 1: a man walking his dog, to the right; the dog is in the hair marker color |
 | jogger-1.png, jogger-2.png, jogger-3.png | any size | 1: a jogger with earbuds, running left; the track suit is in the shirt marker color |
 | note-1.png to note-5.png | any size | 1: music notes that float up from the jogger; white, the game tints them |
 | ferry.png | any size | 1: a ferry on the bay, heading left |
+| snowman-1.png, snowman-2.png, snowman-splat.png | any size | 1: a waving snowman, two poses, and blown up by a fish; only when it snows |
+| hat-1.png to hat-3.png | any size | 1: the snowman wears one, and they blow across like the cup |
+| cloud-1.png to cloud-3.png | any size | 1: white clouds, tinted for rain and snow |
+| flake-1.png to flake-3.png, snow-pile-1.png, snow-pile-2.png | any size | 1: falling snow, and snow on the ground |
+| drop-1.png to drop-4.png, splash-1.png, splash-2.png, puddle-1.png to puddle-3.png | any size | 1: falling rain, and rain on the ground |
 | umbrella.png, eagle.png, eagle-down.png | any size | 1: the eagle faces right, wings up and wings down |
 | cup.png | any size | 1: a coffee cup that blows across |
 | lemonade-cart.png | any size | 1: wheels at the bottom edge |

@@ -28,7 +28,7 @@
 'use strict';
 
 // Shown on the start and game over screens. Raise the last number for each version put online.
-const VERSION = '0.1.39';
+const VERSION = '0.1.40';
 
 // ===========================================================================
 // TUNING. Distances are logical pixels (the world is W x H), times are seconds.
@@ -98,20 +98,26 @@ const COMPLAIN_STEP = 25;         // but at least this far
 const STOMP_SPEED = 90;           // how fast angry people stamp their feet
 const COMPLAIN_TIME = 2.5;        // seconds they stand there complaining, blocking shots
 
-// Weather. Each spell is rain or snow; the throwing doesn't change.
-const SNOW_CHANCE = 0.3;          // how many spells are snow rather than rain
+// Weather; the throwing doesn't change. Chances of what comes after each kind. With every spell about the same length,
+// these add up to sun 40% of the time, rain 40% and snow 20%, so change them together. Check with weatherMix() in the console.
+const WEATHER_NEXT = {
+  sun:  { rain: 0.75, snow: 0.25 },
+  rain: { sun: 0.75, snow: 0.25 },
+  snow: { sun: 0.5, rain: 0.5 },
+};
+const WEATHER_START = { sun: 0.4, rain: 0.4, snow: 0.2 };    // and what a round begins with
+let WEATHER_ONLY = null;          // keeps one kind of weather, for a look at it
 const RAIN_PACE = 1.35;           // walking speed multiplier in a full shower
 let SNOW_PACE = 0.85;           // and in full snow
 const UMBRELLA_CHANCE = 1;        // how many showers blow a lost umbrella across the market; it's only decoration
 const UMBRELLA_SPEED = 90, UMBRELLA_SPIN = 2.2;     // to the left, the way the rain slants
 const EAGLE_GAP_MIN = 20, EAGLE_GAP_MAX = 45;       // seconds between eagles gliding over the mountains, in dry weather
 const EAGLE_SPEED = 48, EAGLE_Y = 43;
-const CUP_GAP_MIN = 20, CUP_GAP_MAX = 50, CUP_SPEED = 75;      // a coffee cup blowing across, in dry weather; decoration too
+const CUP_GAP_MIN = 20, CUP_GAP_MAX = 50, CUP_SPEED = 75;      // a coffee cup or a hat blowing across, in dry weather; decoration too
 const CART_GAP_MIN = 40, CART_GAP_MAX = 80, CART_SPEED = 22;   // the lemonade cart, along the back wall behind everyone; only in the sun
 const CART_Y = 138;
 const FERRY_GAP_MIN = 40, FERRY_GAP_MAX = 80, FERRY_SPEED = 10, FERRY_Y = 67;       // a ferry crossing the bay, in any weather; decoration too
-const WEATHER_GAP_MIN = 25, WEATHER_GAP_MAX = 60;   // dry seconds between spells
-const WEATHER_LENGTH_MIN = 10, WEATHER_LENGTH_MAX = 20;
+const WEATHER_LENGTH_MIN = 21, WEATHER_LENGTH_MAX = 33;       // seconds each spell lasts; the cart needs 20 of sun to cross
 const WEATHER_FADE = 2;           // seconds to build up and to die away
 const GLINTS = 16;                // sparkles on the water in dry weather
 const WATER = { top: 61, bottom: 68 };              // the strip of bay they appear on
@@ -120,6 +126,13 @@ const SNOW_FLAKES = 240, SNOW_PATCHES = 12;
 const SNOW_SPEED = 120, SNOW_DRIFT = 28;           // falling, and blowing to the right
 const RAIN_DROPS = 80, RAIN_SPLASHES = 26;
 const RAIN_SPEED = 620;
+// The hand-drawn weather, used in place of the pixels above once its pictures have loaded
+const CLOUDS = 7, DRAWN_FLAKES = 90, DRAWN_SPLASHES = 14;
+const PUDDLES = [[1, 92, 232], [2, 266, 178], [3, 212, 336], [2, 112, 408], [1, 274, 444], [3, 78, 306]];             // which drawing, and where
+const SNOW_PILES = [[1, 62, 226], [2, 300, 268], [2, 128, 330], [1, 284, 404], [2, 206, 206], [1, 158, 388], [2, 54, 372]];
+// The snowman stands among the crowd. Any fish blows him up: it costs nothing and earns nothing, but the fish is used up.
+const SNOWMAN = { size: 1.15, ys: [232, 288, 345], hit: { w: 50, h: 66 }, back: 7 };      // back: seconds until another one, if it's still snowing
+const HATS = ['hat-1', 'hat-2', 'hat-3'];              // the snowman wears one; they also blow by in dry weather, like the cup
 
 // Rules
 const SLAP_LIMIT = 3;
@@ -158,13 +171,14 @@ const MENU = { x: W / 2, y: 236, w: 200, h: 46, gap: 14 };   // the pause menu's
 //   orders=5,10           scores at which the 2nd and 3rd order can appear
 //   patience=2 to 60      seconds before a customer gives up
 //   snowpace=0.3 to 2     walking speed multiplier in snow
+//   weather=sun, rain or snow   only that weather, all the time
 //   loading=1 to 20       stretch the loading screen to at least this many seconds, to see it on a fast connection
 //   soundinfo=1           show how the sound is keeping up, to track down lag
 // ===========================================================================
 let SOUND_INFO = false, LOADING_MIN = 0;
 const settings = () => [
   `BOUNCES ${MAX_BOUNCES}`, `POWER ${+PULL_POWER}`, `AIM ${STEADY_AIM ? 'STEADY' : 'QUICK'}`, `DRAG ${AIM_STYLE.toUpperCase()}`,
-  `EARN ${SLAP_EARN_BACK}`, `ANGRY ${ANGRY_COST}`, `ORDERS ${ORDER_SCORES.slice(1).join('-')}`, `PATIENCE ${CUSTOMER_PATIENCE}`, `SNOWPACE ${SNOW_PACE}`,
+  `EARN ${SLAP_EARN_BACK}`, `ANGRY ${ANGRY_COST}`, `ORDERS ${ORDER_SCORES.slice(1).join('-')}`, `PATIENCE ${CUSTOMER_PATIENCE}`, `SNOWPACE ${SNOW_PACE}`, `WEATHER ${(WEATHER_ONLY || 'mixed').toUpperCase()}`,
 ];
 const defaultSettings = settings();
 {
@@ -183,6 +197,7 @@ const defaultSettings = settings();
   option('angry', /^[0-3]$/, v => { ANGRY_COST = +v; });
   option('orders', /^\d+,\d+$/, v => { ORDER_SCORES = [0, ...v.split(',').map(Number)]; });
   option('patience', number, v => within(v, 2, 60) && (CUSTOMER_PATIENCE = +v));
+  option('weather', /^(sun|rain|snow)$/, v => { WEATHER_ONLY = v; });
   option('loading', number, v => within(v, 1, 20) && (LOADING_MIN = +v));
   option('soundinfo', /^[01]$/, v => { SOUND_INFO = v === '1'; });
   option('snowpace', number, v => within(v, 0.3, 2) && (SNOW_PACE = +v));
@@ -210,9 +225,9 @@ const CUSTOMER_SHIRTS = [C.yellow, C.green, C.pink, C.purple, C.white, C.waterLi
 // The hand-drawn people. up: waiting for a fish; walk: two steps; hit: slapped, if there's a drawing for it; left: drawn walking left.
 const CAST = {
   kid:    { up: 'customer-up', walk: ['customer-walk-1', 'customer-walk-2'], shout: 65 },
-  coffee: { up: 'coffee-up', walk: ['coffee-walk-1', 'coffee-walk-2'], hit: 'coffee-spill', left: true, shout: 73 },
+  coffee: { up: 'coffee-up', walk: ['coffee-walk-4', 'coffee-walk-3', 'coffee-walk-1', 'coffee-walk-3'], hit: 'coffee-spill', left: true, shout: 73 },
   woman:  { up: 'woman-up', walk: ['woman-walk-1', 'woman-walk-2'], hit: 'woman-up', shout: 71 },
-  dog:    { walk: ['dogwalk-1', 'dogwalk-2'], shout: 71, leads: 34 },    // a man and his dog; only the man can be hit. The dog leads by this much more than a stall hides
+  dog:    { walk: ['dogwalk-1', 'dogwalk-3', 'dogwalk-2', 'dogwalk-3'], shout: 71, leads: 34 },    // a man and his dog; only the man can be hit. The dog leads by this much more than a stall hides
   jogger: { walk: ['jogger-2', 'jogger-1', 'jogger-3', 'jogger-1'], left: true, shout: 75, music: true },
 };
 const CUSTOMER_CAST = ['kid', 'coffee', 'woman'];             // equally likely
@@ -240,6 +255,7 @@ const sound = {
   flight() {},        // the fish is airborne: start a loop here...
   flightEnd() {},     // ...and stop it here
   slap() { play('slap'); },
+  splat() { play('slap'); },                 // the snowman; give him his own sound here
   catch() { play('catch'); },
   gameOver() {},
   slapForgiven() {},  // enough catches to earn back a slap
@@ -372,6 +388,29 @@ const ART = {
   'fish-pink':         { wide: 38, ax: 0.5, ay: 0.5 },
   eagle:               { wide: 25, ax: 0.5, ay: 0.5 },
   'eagle-down':        { wide: 23.6, ax: 0.517, ay: -0.255 },     // lines up the neck with the other one
+  'snowman-1':        { wide: 88, ax: 0.45, ay: 1 },              // only in the snow
+  'snowman-2':        { wide: 83.2, ax: 0.504, ay: 1 },
+  'snowman-splat':    { wide: 99.5, ax: 0.42, ay: 0.985 },        // lines up with the snowman's base
+  'hat-1':            { wide: 34, ax: 0.51, ay: 0.82 },           // ax, ay: where a head goes
+  'hat-2':            { wide: 23, ax: 0.5, ay: 0.8 },
+  'hat-3':            { wide: 28, ax: 0.42, ay: 0.82 },
+  'cloud-1':          { wide: 84, ax: 0.5, ay: 0.5 },             // white; the game tints them for rain or snow
+  'cloud-2':          { wide: 96, ax: 0.5, ay: 0.5 },
+  'cloud-3':          { wide: 86, ax: 0.5, ay: 0.5 },
+  'flake-1':          { wide: 9, ax: 0.5, ay: 0.5 },
+  'flake-2':          { wide: 10.5, ax: 0.5, ay: 0.5 },
+  'flake-3':          { wide: 9.3, ax: 0.5, ay: 0.5 },
+  'snow-pile-1':      { wide: 38, ax: 0.5, ay: 1 },
+  'snow-pile-2':      { wide: 30, ax: 0.5, ay: 1 },
+  'drop-1':           { wide: 5, ax: 0.5, ay: 0.5 },              // leaning the way the rain falls
+  'drop-2':           { wide: 4.6, ax: 0.5, ay: 0.5 },
+  'drop-3':           { wide: 4.4, ax: 0.5, ay: 0.5 },
+  'drop-4':           { wide: 4.2, ax: 0.5, ay: 0.5 },
+  'splash-1':         { wide: 20, ax: 0.5, ay: 1 },
+  'splash-2':         { wide: 28, ax: 0.5, ay: 1 },
+  'puddle-1':         { wide: 52, ax: 0.5, ay: 0.5 },
+  'puddle-2':         { wide: 52, ax: 0.5, ay: 0.5 },
+  'puddle-3':         { wide: 46, ax: 0.5, ay: 0.5 },
   umbrella:            { wide: 42, ax: 0.5, ay: 0.5 },
   cup:                 { wide: 15, ax: 0.5, ay: 0.5 },
   'customer-up':       { wide: 29.5, ax: 0.44, ay: 1 },           // in the marker colors below; ax is the middle of the body
@@ -379,12 +418,14 @@ const ART = {
   'customer-walk-2':   { wide: 27.1, ax: 0.384, ay: 1 },
   'coffee-up':         { wide: 23.5, ax: 0.518, ay: 1 },          // the coffee drinker: same marker colors, but drawn walking left
   'coffee-walk-1':     { wide: 25.8, ax: 0.565, ay: 1 },
-  'coffee-walk-2':     { wide: 24.1, ax: 0.61, ay: 1 },
+  'coffee-walk-3':    { wide: 23.1, ax: 0.63, ay: 1 },            // the same person with new legs: passing, then striding
+  'coffee-walk-4':    { wide: 23.1, ax: 0.63, ay: 1 },
   'coffee-spill':      { wide: 27.3, ax: 0.72, ay: 1 },
   'woman-up':          { wide: 30.2, ax: 0.496, ay: 1 },          // same marker colors, walking right
   'woman-walk-1':      { wide: 14.4, ax: 0.47, ay: 1 },
   'woman-walk-2':      { wide: 22.4, ax: 0.55, ay: 1 },
   'dogwalk-1':         { wide: 56.2, ax: 0.158, ay: 1 },          // ax is the middle of the man; the dog is in the hair color
+  'dogwalk-3':        { wide: 51.7, ax: 0.102, ay: 0.97 },        // ay: the dog's paw is lower than the man's shoe
   'dogwalk-2':         { wide: 56.3, ax: 0.16, ay: 1 },
   'jogger-1':         { wide: 22.0, ax: 0.497, ay: 1 },          // the whole track suit is in the shirt color; drawn running left
   'jogger-2':         { wide: 30.6, ax: 0.552, ay: 1 },
@@ -969,6 +1010,65 @@ function drawStall(side, y, h, color) {
   rect(x, y + h - 8, STALL_W, 8, C.woodDark);
 }
 
+const haveArt = (kind, n) => { for (let i = 1; i <= n; i++) if (!sprites[`${kind}-${i}`]) return false; return true; };
+const settle = (wet, i, n) => Math.max(0, Math.min(1, wet * (n + 1) / 2 - i / 2));       // things on the ground grow one after another, and shrink in reverse
+
+// They come down from behind the score strip as the weather sets in, and drift along
+function drawClouds({ sky, pale }, time) {
+  const step = Math.round(pale * 6) / 6;                       // a few shades from rain to snow, as each is a picture to keep
+  const mix = (a, b) => `rgb(${rgb(a).map((v, i) => Math.round(v + (rgb(b)[i] - v) * step))})`, color = mix('#a3adbd', '#eef3f9');
+  g.globalAlpha = sky * (sprites['cloud-1'] ? 0.5 : 0.8);
+  rect(0, 28, W, FOG_BOTTOM - 28, mix('#76808f', '#a9b3c2'));  // mist over the bay
+  g.globalAlpha = 1;
+  if (!haveArt('cloud', 3)) return;
+  if (dirty) showChunky();
+  const k = canvas.width / W;
+  display.save();
+  display.beginPath(); display.rect(0, 28 * k, canvas.width, canvas.height); display.clip();     // never over the score
+  for (let i = 0; i < CLOUDS; i++) {
+    const span = W + 110, x = (i * span / CLOUDS + time * (3 + scatter(i, 21) * 3)) % span - 55;
+    drawScan(`cloud-${i % 3 + 1}`, x, 38 + scatter(i, 22) * 8 - (1 - sky) * 62, 0, false, 1, color);
+  }
+  display.restore();
+}
+
+function drawPuddles(wet, time) {
+  PUDDLES.forEach(([n, x, y], i) => {
+    const size = settle(wet, i, PUDDLES.length);
+    if (size > 0) drawScan(`puddle-${n}`, x, y, 0, false, size);
+  });
+  for (let i = 0; i < DRAWN_SPLASHES * wet; i++) {             // some land in the puddles, the rest anywhere
+    const t = time * 2.4 + scatter(i, 1), n = Math.floor(t), k = t - n, puddle = PUDDLES[i];
+    if (k > 0.5) continue;
+    const x = puddle ? puddle[1] + (scatter(i, n + 2) - 0.5) * 24 : STALL_W + 14 + scatter(i, n + 2) * (W - STALL_W * 2 - 28);
+    const y = puddle ? puddle[2] : 95 + scatter(i, n + 9) * (TRAY.y - 105);
+    drawScan(`splash-${(i + n) % 2 + 1}`, x, y, 0, false, 0.45 + k);
+  }
+}
+
+function drawSnowPiles(wet) {
+  SNOW_PILES.forEach(([n, x, y], i) => {
+    const size = settle(wet, i, SNOW_PILES.length);
+    if (size > 0) drawScan(`snow-pile-${n}`, x, y, 0, false, size);
+  });
+}
+
+// Grows out of the ground when it snows, waves, and melts away after
+function drawSnowman({ x, y, right, hat, grown }, time) {
+  const pose = Math.floor(time * 2.2) % 2, size = SNOWMAN.size * (1 - (1 - grown) ** 2), turn = right ? Math.PI : 0;
+  drawScan(`snowman-${pose + 1}`, x, y, turn, right, size);
+  if (sprites[hat]) drawScan(hat, x + (right ? -1 : 1) * (pose ? 1.7 : 1.1) * size, y - (pose ? 65 : 64) * size, turn, right, size);
+}
+
+// He bursts, his hat flies off, and what's left sinks into the ground
+function drawSplat(e) {
+  const grow = Math.min(1, 0.45 + e.t / 0.12), sink = Math.max(0, (e.t - 0.9) / (e.life - 0.9)), turn = e.right ? Math.PI : 0;
+  drawScan('snowman-splat', e.x, e.y, turn, e.right, SNOWMAN.size * grow * (1 - sink * sink));
+  const t = e.t, side = e.right ? 1 : -1;
+  if (sprites[e.hat] && (sink < 0.5 || Math.floor(e.t * 16) % 2))
+    drawScan(e.hat, e.x + side * t * 45, e.y - 72 * SNOWMAN.size - 150 * t + 170 * t * t, side * t * 7, false, SNOWMAN.size);
+}
+
 // Rain and snow are worked out from the clock, so there are no drops to keep track of.
 // wet runs from 0 (dry) to 1 (full rain or snow).
 const scatter = (i, salt) => { const v = Math.sin(i * 127.1 + salt * 311.7) * 43758.5453; return v - Math.floor(v); };
@@ -1007,11 +1107,11 @@ function drawUmbrella() {
   drawScan('umbrella', x, y - Math.abs(Math.sin(t * 2.2)) * 16, 0.5 - t * UMBRELLA_SPIN + Math.sin(t * 4) * 0.35);
 }
 
-// Skitters and tumbles along the floor, under the crowd like the umbrella
+// The cup, or a lost hat. Skitters and tumbles along the floor, under the crowd like the umbrella
 function drawCup() {
-  if (!cup || !sprites.cup) return;
-  const { x, y, dir, t } = cup;
-  drawScan('cup', x, y - Math.abs(Math.sin(t * 3.1)) * 9, dir * t * 4 + Math.sin(t * 5) * 0.4);
+  if (!cup || !sprites[cup.what]) return;
+  const { x, y, dir, t, what } = cup;
+  drawScan(what, x, y - Math.abs(Math.sin(t * 3.1)) * 9, dir * t * 4 + Math.sin(t * 5) * 0.4);
 }
 
 // The man and his cart are separate pictures, so only his legs change as they go. Always to the left: he pulls it, and the sign has to read right.
@@ -1023,11 +1123,10 @@ function drawCart() {
 }
 
 function drawWetGround(wet, time) {
-  g.globalAlpha = wet * 0.8;
-  rect(0, 28, W, FOG_BOTTOM - 28, '#76808f');                              // clouds over the bay
   g.globalAlpha = wet * 0.22;
   rect(0, 28, W, H - 28, C.ink);
   g.globalAlpha = 1;
+  if (haveArt('puddle', 3) && haveArt('splash', 2)) { drawPuddles(wet, time); return; }
   for (let i = 0; i < RAIN_SPLASHES * wet; i++) {
     const t = time * 3 + scatter(i, 1), n = Math.floor(t), k = t - n;
     const x = STALL_W + scatter(i, n + 2) * (W - STALL_W * 2), y = 90 + scatter(i, n + 9) * (H - 100);
@@ -1038,6 +1137,13 @@ function drawWetGround(wet, time) {
 
 function drawRain(wet, time) {
   const top = 28, span = H - top;
+  if (haveArt('drop', 4)) {
+    for (let i = 0; i < RAIN_DROPS * wet; i++) {
+      const fall = (time * RAIN_SPEED * (0.8 + scatter(i, 3) * 0.4) + scatter(i, 4) * span) % span;
+      drawScan(`drop-${i % 4 + 1}`, ((scatter(i, 5) * W - fall * 0.15) % W + W) % W, top + fall);
+    }
+    return;
+  }
   g.globalAlpha = 0.55;
   for (let i = 0; i < RAIN_DROPS * wet; i++) {
     const fall = time * RAIN_SPEED * (0.8 + scatter(i, 3) * 0.4) + scatter(i, 4) * span;
@@ -1048,10 +1154,10 @@ function drawRain(wet, time) {
 }
 
 function drawSnowyGround(wet) {
-  g.globalAlpha = wet * 0.85;
-  rect(0, 28, W, FOG_BOTTOM - 28, '#a9b3c2');                              // pale clouds over the bay
   g.globalAlpha = wet * 0.14;
   rect(0, 28, W, H - 28, C.white);
+  g.globalAlpha = 1;
+  if (haveArt('snow-pile', 2)) { drawSnowPiles(wet); return; }
   g.globalAlpha = 0.75;
   for (let i = 0; i < SNOW_PATCHES * wet; i++) {               // it settles patch by patch, and melts in reverse
     const x = STALL_W + scatter(i, 6) * (W - STALL_W * 2 - 22), y = 88 + scatter(i, 7) * (H - 96);
@@ -1065,6 +1171,14 @@ function drawSnowyGround(wet) {
 
 function drawSnow(wet, time) {
   const top = 28, span = H - top;
+  if (haveArt('flake', 3)) {
+    for (let i = 0; i < DRAWN_FLAKES * wet; i++) {             // bigger ones fall faster, so they look nearer
+      const size = 0.5 + scatter(i, 3) ** 2 * 0.8, y = (time * SNOW_SPEED * (0.35 + size * 0.6) + scatter(i, 4) * span) % span;
+      const x = (scatter(i, 5) * W + time * SNOW_DRIFT * size + Math.sin(time * 1.3 + i) * 5 + W) % W;
+      drawScan(`flake-${i % 3 + 1}`, x, top + y, time * (scatter(i, 6) - 0.5) * 3 + i, false, size);
+    }
+    return;
+  }
   g.globalAlpha = 0.9;
   for (let i = 0; i < SNOW_FLAKES * wet; i++) {
     const size = scatter(i, 3) < 0.35 ? 4 : 2;                 // big flakes fall faster, so they look nearer
@@ -1185,6 +1299,8 @@ function drawEffect(e) {
     if (!drawNumber('+1', e.who.x, e.who.y - 15 - 52 * PEOPLE_SIZE - k * 12, 1, C.yellow, true)) text('+1', e.who.x, e.who.y - 76 - k * 12, 2, C.yellow, 'center');
   } else if (e.type === 'drop') {                              // spent fish flops to the floor
     if (k < 0.6 || Math.floor(e.t * 16) % 2) drawFish(e.x, e.y + Math.min(1, k * 3) * e.fall, e.angle, e.kind, 1, e.flip);
+  } else if (e.type === 'splat') {
+    drawSplat(e);
   } else if (e.type === 'say') {
     if (e.words === 'NOPE' && sprites['word-nope']) drawScan('word-nope', Math.max(66, Math.min(W - 66, e.x)), e.y + 33, 0, false, 1, C.white);
     else text(e.words, Math.max(66, Math.min(W - 66, e.x)), e.y + 24, 2, C.white, 'center');
@@ -1239,9 +1355,12 @@ let customers, vacated, arriveIn; // who's waiting, spots just left as { x, left
 let clock, spawnIn, reload, freeze, overTime, hasThrown;
 let blockedFor, clearFor;         // crowd relief: seconds without / with a clear shot
 let pace;                         // everyone's walking speed multiplier, set by the weather
-let weather;                      // { kind, on, left, wet }: 'rain' or 'snow', seconds left in this spell, how heavy it is
+// now: 'sun', 'rain' or 'snow', for `left` more seconds; on: not sunny. What's falling is kind, 'rain' or 'snow', and wet is how
+// heavy it is: when rain turns to snow it dies away first. sky is how far the clouds have come down, and pale how snowy they look.
+let weather;
 let queued = null;                // the salmon tapped to throw next, waiting in the thrower's hands
 let umbrella = null;              // { wait, t, x, y }: seconds until it blows in, seconds since, and where it is
+let snowman;                      // { x, y, right, hat, grown } while one is standing
 let cup, cupIn;                   // { x, y, dir, t } while one is blowing by, and seconds until the next
 let cart, cartIn;                 // { x, t }, the same
 let ferry, ferryIn;               // { x, dir }, the same
@@ -1258,14 +1377,23 @@ function pickRow(rows) {
   return rows.find(y => (n -= weight(y)) < 0) ?? rows[rows.length - 1];
 }
 
+// For the console: the share of time each kind of weather gets over many spells
+function weatherMix(spells = 100000) {
+  const time = { sun: 0, rain: 0, snow: 0 };
+  for (let i = 0, now = pickWeather(WEATHER_START); i < spells; i++, now = pickWeather(WEATHER_NEXT[now])) time[now] += rand(WEATHER_LENGTH_MIN, WEATHER_LENGTH_MAX);
+  const all = time.sun + time.rain + time.snow;
+  return Object.fromEntries(Object.entries(time).map(([k, t]) => [k, +(100 * t / all).toFixed(1)]));
+}
+
 function newGame() {
-  if (weather && weather.on && weather.kind === 'rain') sound.rainEnd();
-  umbrella = null;
+  if (weather && weather.now === 'rain') sound.rainEnd();
+  umbrella = snowman = null;
   eagle = null; eagleIn = rand(4, EAGLE_GAP_MIN);
   cup = null; cupIn = rand(10, CUP_GAP_MIN);
   cart = null; cartIn = rand(8, CART_GAP_MIN);
   ferry = null; ferryIn = rand(3, 25);
-  weather = { kind: 'rain', on: false, left: rand(0, WEATHER_GAP_MAX), wet: 0 };   // the first spell may come early
+  weather = { kind: 'rain', wet: 0, sky: 0, pale: 0 };
+  startWeather(pickWeather(WEATHER_START));
   mode = 'play';
   paused = false;
   score = strikes = 0;
@@ -1347,19 +1475,46 @@ function updateCustomers(dt) {
   if (!customers.length || arriveIn <= 0) addCustomer();       // someone is always waiting; extras trickle in
 }
 
+function pickWeather(chances) {
+  let n = Math.random();
+  return WEATHER_ONLY || Object.keys(chances).find(k => (n -= chances[k]) < 0) || 'sun';
+}
+
+function startWeather(now) {
+  const w = weather, was = w.now;
+  w.now = now; w.on = now !== 'sun';
+  w.left = rand(WEATHER_LENGTH_MIN, WEATHER_LENGTH_MAX);
+  if (now === was) return;
+  if (was === 'rain') sound.rainEnd();
+  if (now === 'snow') w.snowmanIn = 0.5;
+  if (now !== 'rain') return;
+  sound.rain();
+  if (Math.random() < UMBRELLA_CHANCE) umbrella = { wait: rand(WEATHER_FADE, w.left - 5), t: 0, x: W + 30, y: rand(170, 420) };
+}
+
 function updateWeather(dt) {
-  const w = weather;
+  const w = weather, ease = (v, up) => Math.max(0, Math.min(1, v + (up ? dt : -dt) / WEATHER_FADE));
   w.left -= dt;
-  if (w.left <= 0) {
-    w.on = !w.on;
-    if (w.on) w.kind = Math.random() < SNOW_CHANCE ? 'snow' : 'rain';
-    w.left = w.on ? rand(WEATHER_LENGTH_MIN, WEATHER_LENGTH_MAX) : rand(WEATHER_GAP_MIN, WEATHER_GAP_MAX);
-    if (w.kind === 'rain') { if (w.on) sound.rain(); else sound.rainEnd(); }
-    if (w.on && w.kind === 'rain' && Math.random() < UMBRELLA_CHANCE)
-      umbrella = { wait: rand(WEATHER_FADE, w.left - 5), t: 0, x: W + 30, y: rand(170, 420) };
-  }
-  w.wet = Math.max(0, Math.min(1, w.wet + (w.on ? dt : -dt) / WEATHER_FADE));
+  if (w.left <= 0) startWeather(pickWeather(WEATHER_NEXT[w.now]));
+  if (w.on && w.kind !== w.now && w.wet === 0) w.kind = w.now;
+  if (w.sky === 0) w.pale = +(w.now === 'snow');               // fresh clouds come in the right color
+  w.wet = ease(w.wet, w.on && w.kind === w.now);
+  w.sky = ease(w.sky, w.on);
+  if (w.on) w.pale = ease(w.pale, w.now === 'snow');
+  updateSnowman(dt);
   pace = 1 + ((w.kind === 'snow' ? SNOW_PACE : RAIN_PACE) - 1) * w.wet;   // eases in and out with the weather
+}
+
+function updateSnowman(dt) {
+  const w = weather, snowing = w.now === 'snow' && w.kind === 'snow';
+  if (snowman) {
+    snowman.grown = Math.min(1, snowman.grown + (snowing ? dt : -dt) / WEATHER_FADE);
+    if (snowman.grown <= 0) snowman = null;
+  } else if (snowing && w.left > 4 && (w.snowmanIn -= dt) <= 0 && haveArt('snowman', 2) && sprites['snowman-splat']) {
+    const spots = [];                                          // not in front of someone waiting
+    for (let x = 80; x <= W - 80; x += 5) if (customers.every(c => Math.abs(c.x - x) >= 50)) spots.push(x);
+    if (spots.length) snowman = { x: pick(spots), y: pick(SNOWMAN.ys), right: Math.random() < 0.5, hat: pick(HATS), grown: 0 };
+  }
 }
 
 function updateEagle(dt) {
@@ -1367,7 +1522,7 @@ function updateEagle(dt) {
     eagle.t += dt;
     eagle.x += eagle.dir * EAGLE_SPEED * dt;
     if (eagle.x < -20 || eagle.x > W + 20) { eagle = null; eagleIn = rand(EAGLE_GAP_MIN, EAGLE_GAP_MAX); }
-  } else if (weather.wet === 0 && !weather.on && (eagleIn -= dt) <= 0) {
+  } else if (weather.sky === 0 && !weather.on && (eagleIn -= dt) <= 0) {
     const dir = pick([-1, 1]);
     eagle = { x: dir > 0 ? -20 : W + 20, dir, t: 0 };
   }
@@ -1378,9 +1533,9 @@ function updateCup(dt) {
     cup.t += dt;
     cup.x += cup.dir * CUP_SPEED * (1 + 0.5 * Math.sin(cup.t * 2.6)) * dt;    // gusts
     if (cup.x < -20 || cup.x > W + 20) { cup = null; cupIn = rand(CUP_GAP_MIN, CUP_GAP_MAX); }
-  } else if (weather.wet === 0 && !weather.on && (cupIn -= dt) <= 0) {
+  } else if (weather.sky === 0 && !weather.on && (cupIn -= dt) <= 0) {
     const dir = pick([-1, 1]);
-    cup = { x: dir > 0 ? -15 : W + 15, y: rand(170, 420), dir, t: 0 };
+    cup = { what: pick(['cup', ...HATS]), x: dir > 0 ? -15 : W + 15, y: rand(170, 420), dir, t: 0 };
   }
 }
 
@@ -1401,7 +1556,7 @@ function updateCart(dt) {
     if (cart.x < -65) { cart = null; cartIn = rand(CART_GAP_MIN, CART_GAP_MAX); }
   } else {
     cartIn -= dt;
-    const sunnyLongEnough = !weather.on && weather.wet === 0 && weather.left > (W + 85) / CART_SPEED;
+    const sunnyLongEnough = !weather.on && weather.sky === 0 && weather.left > (W + 85) / CART_SPEED;
     if (cartIn <= 0 && sunnyLongEnough) cart = { x: W + 20, t: 0 };       // otherwise it waits for the next sunny spell
   }
 }
@@ -1433,6 +1588,7 @@ function spawnPasserby() {
 }
 
 // Would a throw at any waiting customer right now get past everyone?
+// (The snowman doesn't count: he costs nothing to hit, and then he's out of the way.)
 function shotIsClear() {
   const reach = PERSON_HIT.w / 2 + FISH_RADIUS + CLEAR_SLACK;
   return customers.some(c => [-8, 0, 8].some(offset => {       // left, middle and right of each customer
@@ -1623,6 +1779,15 @@ function updateFish(dt) {
       return;
     }
 
+    if (snowman && snowman.grown > 0.5 && touches(snowman.x, snowman.y, SNOWMAN.hit)) {
+      effects.push({ type: 'splat', ...snowman, t: 0, life: 1.4 });
+      dropFish(Math.max(0, snowman.y - fish.y));
+      snowman = null; weather.snowmanIn = SNOWMAN.back;
+      endFlight();
+      sound.splat();
+      return;
+    }
+
     const left = STALL_W + FISH_RADIUS, right = W - left;
     if ((fish.x < left && fish.vx < 0) || (fish.x > right && fish.vx > 0)) {
       if (fish.bounces >= MAX_BOUNCES) { missed(14); return; }
@@ -1673,11 +1838,12 @@ function renderPlay() {
   if (wet < 1) drawGlimmer(1 - wet, clock);
   drawFerry(clock);
   drawEagle();
+  if (weather.sky > 0) drawClouds(weather, clock);
   if (wet > 0) { if (snowing) drawSnowyGround(wet); else drawWetGround(wet, clock); }
   drawCart();
   drawUmbrella();
   drawCup();
-  [...customers, ...crowd].sort((a, b) => a.y - b.y).forEach(p => p.wants ? drawCustomer(p, clock, null) : drawPasserby(p));
+  [...customers, ...crowd, ...(snowman ? [snowman] : [])].sort((a, b) => a.y - b.y).forEach(p => p === snowman ? drawSnowman(p, clock) : p.wants ? drawCustomer(p, clock, null) : drawPasserby(p));
   showChunky();
   show(sprites.stalls || stallLayer);
 
