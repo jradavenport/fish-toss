@@ -28,7 +28,7 @@
 'use strict';
 
 // Shown on the start and game over screens. Raise the last number for each version put online.
-const VERSION = '0.1.36';
+const VERSION = '0.1.37';
 
 // ===========================================================================
 // TUNING. Distances are logical pixels (the world is W x H), times are seconds.
@@ -135,6 +135,8 @@ const SLOT_X = [82, 180, 278], SLOT_W = 98;         // one slot per salmon
 const SLOT_GRAB_PAD = 14;                           // extra thumb room above and below the tray
 
 const MUTE_BUTTON = { x: W / 2, w: 76, h: 34 };      // in the strip at the top; reaches up off the canvas too
+const TOP_PAIR = 24;              // during play, pause and mute sit this far either side of the middle
+const MENU = { x: W / 2, y: 236, w: 200, h: 46, gap: 14 };   // the pause menu's buttons, top one first
 
 // ===========================================================================
 // PLAYTEST OPTIONS. Add these to the page address to try a variant for that visit only, such as
@@ -337,7 +339,7 @@ function soundInfo() {
   const ms = v => v === undefined ? '-' : Math.round(v * 1000);
   return audio ? `SOUND OUT ${ms(audio.outputLatency)}  BEHIND ${ms(soundBehind)}  NUDGES ${soundNudges}` : 'NO SOUND';
 }
-document.addEventListener('visibilitychange', () => { if (document.hidden) wasAway = true; else wakeAudio(); });   // back from another app
+document.addEventListener('visibilitychange', () => { if (document.hidden) { wasAway = true; pauseGame(); } else wakeAudio(); });   // back from another app
 
 // ===========================================================================
 // SPRITES. PNG files in art/, one art pixel per image pixel; see art/README.md.
@@ -1026,10 +1028,31 @@ function drawSnow(wet, time) {
   g.globalAlpha = 1;
 }
 
+const muteX = () => MUTE_BUTTON.x + (mode === 'play' ? TOP_PAIR : 0);
+
+function drawPauseButton() {
+  const x = MUTE_BUTTON.x - TOP_PAIR;
+  rect(x - 8, 5, 6, 18, '#f0eddb');
+  rect(x + 2, 5, 6, 18, '#f0eddb');
+}
+
+function drawPauseMenu() {
+  g.globalAlpha = 0.8;
+  rect(0, 0, W, H, C.ink);
+  g.globalAlpha = 1;
+  text('PAUSED', W / 2, MENU.y - 62, 3, C.white, 'center');
+  MENU_ITEMS.forEach((item, i) => {
+    const { x, y, w, h } = menuBox(i), main = i === 0;
+    rect(x, y, w, h, main ? C.yellow : C.white);
+    if (!main) rect(x + 2, y + 2, w - 4, h - 4, C.ink);
+    text(item.label(), W / 2, y + h / 2 - 10, 2, main ? C.ink : C.white, 'center', false);
+  });
+}
+
 function drawMuteButton() {
   const icon = muted ? 'sound-off' : 'sound-on';
-  if (sprites[icon]) { drawScan(icon, MUTE_BUTTON.x, 14); return; }
-  const x = MUTE_BUTTON.x, col = muted ? '#5b647f' : C.white;
+  if (sprites[icon]) { drawScan(icon, muteX(), 14); return; }
+  const x = muteX(), col = muted ? '#5b647f' : C.white;
   rect(x - 10, 11, 4, 6, col);
   poly([[x - 6, 11], [x, 6], [x, 22], [x - 6, 17]], col);
   if (muted) {
@@ -1197,6 +1220,7 @@ function newGame() {
   ferry = null; ferryIn = rand(3, 25);
   weather = { kind: 'rain', on: false, left: rand(0, WEATHER_GAP_MAX), wet: 0 };   // the first spell may come early
   mode = 'play';
+  paused = false;
   score = strikes = 0;
   crowd = []; effects = []; fish = null; drag = null; queued = null;
   clock = spawnIn = reload = freeze = overTime = 0;
@@ -1206,6 +1230,30 @@ function newGame() {
   updateCustomers(0);
   for (let t = 0; t < CROWD_WARMUP; t += STEP) updateCrowd(STEP);
 }
+
+// ===========================================================================
+// PAUSE MENU. To add a setting, add a line to MENU_ITEMS.
+// ===========================================================================
+let paused = false;               // only during play
+function pauseGame() {
+  if (mode !== 'play') return;
+  paused = true;
+  drag = null;
+}
+function goToTitle() {            // gives up the round
+  newGame();
+  mode = 'title';
+}
+const MENU_ITEMS = [
+  { label: () => 'RESUME', tap: () => { paused = false; } },
+  { label: () => muted ? 'SOUND OFF' : 'SOUND ON', tap: toggleMute },
+  { label: () => 'RESTART', tap: goToTitle },
+];
+const menuBox = i => ({ x: MENU.x - MENU.w / 2, y: MENU.y + i * (MENU.h + MENU.gap), w: MENU.w, h: MENU.h });
+const menuItemAt = p => MENU_ITEMS.find((_, i) => {
+  const { x, y, w, h } = menuBox(i);
+  return p.x >= x && p.x <= x + w && p.y >= y && p.y <= y + h;
+});
 
 const maxOrders = () => ORDER_SCORES.filter(n => score >= n).length;
 
@@ -1541,6 +1589,7 @@ function updateFish(dt) {
 }
 
 function update(dt) {
+  if (paused) return;
   clock += dt;
   if (drag) steadyAim(dt);
   if (mode === 'over') { overTime += dt; return; }
@@ -1654,8 +1703,12 @@ function drawVersion() {
 
 function render() {
   if (mode === 'over') renderOver(); else renderPlay();
-  if (mode !== 'play') drawVersion();
-  drawMuteButton();
+  if (paused) drawPauseMenu();
+  else {
+    drawMuteButton();
+    if (mode === 'play') drawPauseButton();
+  }
+  if (paused || mode !== 'play') drawVersion();
   showChunky();
 }
 
@@ -1670,8 +1723,10 @@ function toWorld(e) {
 addEventListener('pointerdown', e => {
   if (e.button !== 0) return;
   const p = toWorld(e);
-  if (p.y < MUTE_BUTTON.h && Math.abs(p.x - MUTE_BUTTON.x) < MUTE_BUTTON.w / 2) { tap = null; toggleMute(); return; }
-  tap = mode === 'play' ? null : { id: e.pointerId, ...p };
+  const inPlay = mode === 'play';
+  if (!paused && p.y < MUTE_BUTTON.h && Math.abs(p.x - muteX()) < (inPlay ? TOP_PAIR : MUTE_BUTTON.w / 2)) { tap = null; toggleMute(); return; }
+  if (!paused && inPlay && p.y < MUTE_BUTTON.h && Math.abs(p.x - MUTE_BUTTON.x + TOP_PAIR) <= TOP_PAIR) { tap = null; pauseGame(); return; }
+  tap = inPlay && !paused ? null : { id: e.pointerId, ...p };
   if (tap || drag) return;                                     // one thumb only
   const pad = queued ? 0 : SLOT_GRAB_PAD;                      // with a fish in hand, a drag from near the tray shouldn't swap it
   const onTray = p.y >= TRAY.y - pad && p.y <= TRAY.y + TRAY.h + pad;
@@ -1691,6 +1746,7 @@ addEventListener('pointerup', e => {
   if (tap && e.pointerId === tap.id) {
     const p = toWorld(e);
     if (Math.hypot(p.x - tap.x, p.y - tap.y) > TAP_SLOP) return;
+    if (paused) { const item = menuItemAt(tap); if (item) { nudgeIfNeeded(); item.tap(); } return; }
     if (mode === 'title' || (mode === 'over' && overTime > GAME_OVER_LOCK)) { nudgeIfNeeded(); newGame(); }
     return;
   }
