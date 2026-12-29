@@ -37,6 +37,8 @@ Frames sit side by side, left to right.
 | coffee-up.png, coffee-walk-1.png, coffee-walk-2.png, coffee-spill.png | any size | 1: the coffee drinker, a customer or passer-by, walking left; spills when slapped; marker colors below |
 | woman-up.png, woman-walk-1.png, woman-walk-2.png | any size | 1: a customer or passer-by, walking right; hands up to order or when slapped; marker colors below |
 | dogwalk-1.png, dogwalk-2.png | any size | 1: a man walking his dog, to the right; the dog is in the hair marker color |
+| jogger-1.png, jogger-2.png, jogger-3.png | any size | 1: a jogger with earbuds, running left; the track suit is in the shirt marker color |
+| note-1.png to note-5.png | any size | 1: music notes that float up from the jogger; white, the game tints them |
 | ferry.png | any size | 1: a ferry on the bay, heading left |
 | umbrella.png, eagle.png, eagle-down.png | any size | 1: the eagle faces right, wings up and wings down |
 | cup.png | any size | 1: a coffee cup that blows across |
