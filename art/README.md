@@ -35,6 +35,9 @@ Frames sit side by side, left to right.
 | customer-up.png | any size | 1: waiting customer, feet at the bottom edge; marker colors below |
 | customer-walk-1.png, customer-walk-2.png | any size | 1: a customer who gave up, walking right; marker colors below |
 | coffee-up.png, coffee-walk-1.png, coffee-walk-2.png, coffee-spill.png | any size | 1: the coffee drinker, a customer or passer-by, walking left; spills when slapped; marker colors below |
+| woman-up.png, woman-walk-1.png, woman-walk-2.png | any size | 1: a customer or passer-by, walking right; hands up to order or when slapped; marker colors below |
+| dogwalk-1.png, dogwalk-2.png | any size | 1: a man walking his dog, to the right; the dog is in the hair marker color |
+| ferry.png | any size | 1: a ferry on the bay, heading left |
 | umbrella.png, eagle.png, eagle-down.png | any size | 1: the eagle faces right, wings up and wings down |
 | cup.png | any size | 1: a coffee cup that blows across |
 | lemonade-cart.png | any size | 1: wheels at the bottom edge |

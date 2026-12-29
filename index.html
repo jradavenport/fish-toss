@@ -28,7 +28,7 @@
 'use strict';
 
 // Shown on the start and game over screens. Raise the last number for each version put online.
-const VERSION = '0.1.35';
+const VERSION = '0.1.36';
 
 // ===========================================================================
 // TUNING. Distances are logical pixels (the world is W x H), times are seconds.
@@ -102,6 +102,7 @@ const EAGLE_SPEED = 48, EAGLE_Y = 43;
 const CUP_GAP_MIN = 20, CUP_GAP_MAX = 50, CUP_SPEED = 75;      // a coffee cup blowing across, in dry weather; decoration too
 const CART_GAP_MIN = 40, CART_GAP_MAX = 80, CART_SPEED = 22;   // the lemonade cart, along the back wall behind everyone; only in the sun
 const CART_Y = 117;
+const FERRY_GAP_MIN = 40, FERRY_GAP_MAX = 80, FERRY_SPEED = 10, FERRY_Y = 67;       // a ferry crossing the bay, in any weather; decoration too
 const WEATHER_GAP_MIN = 25, WEATHER_GAP_MAX = 60;   // dry seconds between spells
 const WEATHER_LENGTH_MIN = 10, WEATHER_LENGTH_MAX = 20;
 const WEATHER_FADE = 2;           // seconds to build up and to die away
@@ -197,7 +198,16 @@ const KING = SALMON[0], COHO = SALMON[1];
 const CROWNED = { ...KING, art: 'fish-king-special', back: '#1f7a5c', body: '#a5dfb9' };   // a king in every way but looks
 const SHIRTS = [C.pink, C.purple, C.blue, C.green, C.orange, C.grey];
 const CUSTOMER_SHIRTS = [C.yellow, C.green, C.pink, C.purple, C.white, C.waterLight, C.red];   // no blue, orange or tan: too close to the jeans or some skin tones
-const COFFEE_CUSTOMERS = 0.5, COFFEE_PASSERSBY = 0.2;         // how many of each are the coffee drinker
+// The hand-drawn people. up: waiting for a fish; walk: two steps; hit: slapped, if there's a drawing for it; left: drawn walking left.
+const CAST = {
+  kid:    { up: 'customer-up', walk: ['customer-walk-1', 'customer-walk-2'], shout: 65 },
+  coffee: { up: 'coffee-up', walk: ['coffee-walk-1', 'coffee-walk-2'], hit: 'coffee-spill', left: true, shout: 73 },
+  woman:  { up: 'woman-up', walk: ['woman-walk-1', 'woman-walk-2'], hit: 'woman-up', shout: 71 },
+  dog:    { walk: ['dogwalk-1', 'dogwalk-2'], shout: 71, leads: 22 },    // a man and his dog; only the man can be hit. The dog leads by this much more than a stall hides
+};
+const CUSTOMER_CAST = ['kid', 'coffee', 'woman'];             // equally likely
+const PASSERBY_CAST = { woman: 0.3, kid: 0.3, coffee: 0.2, dog: 0.2 };   // the share of each, adding up to 1
+const DOGS = ['#c98b3c', '#7a4a2b', '#d9c3a0', '#8d8f98'];     // golden, brown, cream, grey
 const CUSTOMER_PANTS = ['#4a78b8', '#5a6690', '#8d99ae', '#7d8a45', '#8c4468'];                        // jeans, navy, grey, olive, plum
 const CUSTOMER_SHOES = ['#43c69f', C.red, C.white, C.yellow, '#ff8c2e', C.pink];
 const SKINS = ['#f6cfae', '#d9a072', '#a86b43', '#6f4429'];
@@ -359,6 +369,12 @@ const ART = {
   'coffee-walk-1':     { wide: 25.8, ax: 0.565, ay: 1 },
   'coffee-walk-2':     { wide: 24.1, ax: 0.61, ay: 1 },
   'coffee-spill':      { wide: 27.3, ax: 0.72, ay: 1 },
+  'woman-up':          { wide: 30.2, ax: 0.496, ay: 1 },          // same marker colors, walking right
+  'woman-walk-1':      { wide: 14.4, ax: 0.47, ay: 1 },
+  'woman-walk-2':      { wide: 22.4, ax: 0.55, ay: 1 },
+  'dogwalk-1':         { wide: 56.2, ax: 0.158, ay: 1 },          // ax is the middle of the man; the dog is in the hair color
+  'dogwalk-2':         { wide: 56.3, ax: 0.16, ay: 1 },
+  ferry:               { wide: 36, ax: 0.5, ay: 1 },              // drawn heading left
   'lemonade-man-1':    { wide: 29.6, ax: 0.657, ay: 1 },           // ax is under the head; drawn walking left
   'lemonade-man-2':    { wide: 21.6, ax: 0.589, ay: 1 },
   'lemonade-cart':     { wide: 54.4, ax: 0, ay: 1 },
@@ -482,7 +498,7 @@ function tinted(name, color) {
   return recolored[key] = c;
 }
 
-const outfits = new Map(), OUTFITS_KEPT = 30;
+const outfits = new Map(), OUTFITS_KEPT = 60;
 
 // A copy of a scanned person with the marker colors swapped. The edges are blends with the ink, so this goes by
 // the mix of red, green and blue rather than the exact color, and keeps how dark each pixel is.
@@ -736,17 +752,19 @@ function drawFigure(x, y, o) {
   rect(x + 2 * s + look, head - s, 2 * s, 2 * s, C.ink);
 }
 
-const coffeeArt = () => ['coffee-up', 'coffee-walk-1', 'coffee-walk-2', 'coffee-spill'].every(n => sprites[n]);
+// The drawings for a person, or nothing if a picture didn't load: then they're a blocky person
+function castOf(p) {
+  const who = CAST[p.cast];
+  return who && [who.up, who.hit, ...who.walk].every(n => !n || sprites[n]) ? who : null;
+}
 function drawPasserby(p) {
   const frame = Math.floor(p.walked / 11) % 2, flip = p.dir < 0;
-  if (p.coffee && coffeeArt()) {                               // spills it when slapped
-    const spill = p.stun > 0, right = p.dir > 0;
-    drawScan(spill ? 'coffee-spill' : `coffee-walk-${frame + 1}`, p.x, p.y - (spill ? frame * 1.5 : 0), right ? Math.PI : 0, right, 1, null,
+  const who = castOf(p);
+  if (who) {
+    const hit = p.stun > 0 && who.hit, mirror = !hit || hit !== who.up ? (p.dir > 0) === !!who.left : false;
+    const lag = who.leads ? Math.max(0, who.leads - p.walked / 2) * p.dir : 0;      // so the dog comes out from behind the stall, not out of thin air
+    drawScan(hit || who.walk[frame], p.x - lag, p.y - (hit ? frame * 1.5 : 0), mirror ? Math.PI : 0, mirror, 1, null,
       { ...p, skin: p.slapped || p.fedUp ? C.red : p.skin });
-    return;
-  }
-  if (p.fedUp && sprites['customer-walk-1'] && sprites['customer-walk-2']) {
-    drawScan(`customer-walk-${frame + 1}`, p.x, p.y, flip ? Math.PI : 0, flip, 1, null, { ...p, skin: C.red });
     return;
   }
   if (p.fedUp) {
@@ -762,7 +780,7 @@ function drawPasserby(p) {
 // served: the salmon they just caught, if any
 function drawCustomer(c, time, served) {
   const wave = Math.floor(time * 4) % 2, up = served || wave;
-  const who = c.coffee && coffeeArt() ? 'coffee-up' : 'customer-up';
+  const who = (castOf(c) || CAST.kid).up;
   if (sprites[who]) {                                // bounces and sways to get attention
     const sway = served ? 0 : Math.sin(time * 9 + c.x) * 0.05;
     drawScan(who, c.x, c.y - (served ? 0 : Math.abs(Math.sin(time * 9 + c.x)) * 2.5), sway, false, 1, null, c);
@@ -918,6 +936,13 @@ function drawGlimmer(sun, time) {
   g.globalAlpha = 1;
 }
 
+// Out on the bay, behind everything but the view, bobbing a little. Fades into the weather's fog.
+function drawFerry(time) {
+  if (!ferry || !sprites.ferry) return;
+  const right = ferry.dir > 0;
+  drawScan('ferry', ferry.x, FERRY_Y + Math.sin(time * 1.4) * 0.5, right ? Math.PI : 0, right);
+}
+
 // Behind the weather's fog, and behind any customer's bubble
 function drawEagle() {
   if (!eagle || !sprites.eagle) return;
@@ -1058,7 +1083,7 @@ const SWEARS = ['swear-at', 'swear-hash', 'swear-and', 'swear-dollar'];
 // speech bubble that rants through the symbols from a customer who gave up
 function drawGrumble(p) {
   const bob = Math.floor(p.walked / 11) % 2 * 2;
-  if (p.stun > 0 && sprites.shout) { drawScan('shout', p.x, p.y - (p.coffee ? 73 : 65) - bob); return; }
+  if (p.stun > 0 && sprites.shout) { drawScan('shout', p.x, p.y - (castOf(p) || CAST.kid).shout - bob); return; }
   if (!(p.stun > 0) && sprites[p.bubble] && sprites.shout && SWEARS.every(s => sprites[s])) {
     const y = p.y - 97 - bob, beat = Math.floor(p.walked / 44);
     drawScan(p.bubble, p.x, y, 0, false, 0.8);
@@ -1149,6 +1174,7 @@ let queued = null;                // the salmon tapped to throw next, waiting in
 let umbrella = null;              // { wait, t, x, y }: seconds until it blows in, seconds since, and where it is
 let cup, cupIn;                   // { x, y, dir, t } while one is blowing by, and seconds until the next
 let cart, cartIn;                 // { x, t }, the same
+let ferry, ferryIn;               // { x, dir }, the same
 let eagle, eagleIn;               // { x, dir, t } while one is gliding by, and seconds until the next
 let drag = null;                  // { id, kind, fromTray, x0, y0, x, y, aimX, aimY, fullPull } while the thumb is down
 
@@ -1168,6 +1194,7 @@ function newGame() {
   eagle = null; eagleIn = rand(4, EAGLE_GAP_MIN);
   cup = null; cupIn = rand(10, CUP_GAP_MIN);
   cart = null; cartIn = rand(8, CART_GAP_MIN);
+  ferry = null; ferryIn = rand(3, 25);
   weather = { kind: 'rain', on: false, left: rand(0, WEATHER_GAP_MAX), wet: 0 };   // the first spell may come early
   mode = 'play';
   score = strikes = 0;
@@ -1192,7 +1219,7 @@ function addCustomer() {
   if (!spots.length) return;
   if (!customers.length) blockedFor = clearFor = 0;
   customers.push({
-    x: pick(spots), y: CUSTOMER_Y + (CUSTOMER_Y_NEAR - CUSTOMER_Y) * Math.random() ** CUSTOMER_BACK_BIAS, skin: pick(SKINS), hair: pick(HAIRS), shirt: pick(CUSTOMER_SHIRTS), pants: pick(CUSTOMER_PANTS), shoes: pick(CUSTOMER_SHOES), bubble: pick(BUBBLES), coffee: Math.random() < COFFEE_CUSTOMERS, wants: pick(SALMON), patience: CUSTOMER_PATIENCE,
+    x: pick(spots), y: CUSTOMER_Y + (CUSTOMER_Y_NEAR - CUSTOMER_Y) * Math.random() ** CUSTOMER_BACK_BIAS, skin: pick(SKINS), hair: pick(HAIRS), shirt: pick(CUSTOMER_SHIRTS), pants: pick(CUSTOMER_PANTS), shoes: pick(CUSTOMER_SHOES), bubble: pick(BUBBLES), cast: pick(CUSTOMER_CAST), wants: pick(SALMON), patience: CUSTOMER_PATIENCE,
   });
   arriveIn = rand(EXTRA_ARRIVAL_MIN, EXTRA_ARRIVAL_MAX);
 }
@@ -1209,7 +1236,7 @@ function customerLeaves(c) {
   const ahead = COMPLAIN_ROWS.filter(y => y >= c.y + COMPLAIN_STEP).slice(0, 2);
   crowd.push({
     x: c.x, y: c.y, row: pickRow(ahead), dir: pick([-1, 1]), speed: FED_UP_SPEED, walked: 0,
-    slapped: false, stun: 0, fedUp: true, bubble: c.bubble, coffee: c.coffee, complain: COMPLAIN_TIME, shirt: c.shirt, pants: c.pants, shoes: c.shoes, skin: c.skin, hair: c.hair,
+    slapped: false, stun: 0, fedUp: true, bubble: c.bubble, cast: c.cast, complain: COMPLAIN_TIME, shirt: c.shirt, pants: c.pants, shoes: c.shoes, skin: c.skin, hair: c.hair,
   });
   removeCustomer(c);
   sound.customerLeaves();
@@ -1262,6 +1289,16 @@ function updateCup(dt) {
   }
 }
 
+function updateFerry(dt) {
+  if (ferry) {
+    ferry.x += ferry.dir * FERRY_SPEED * dt;
+    if (ferry.x < -20 || ferry.x > W + 20) { ferry = null; ferryIn = rand(FERRY_GAP_MIN, FERRY_GAP_MAX); }
+  } else if ((ferryIn -= dt) <= 0) {
+    const dir = pick([-1, 1]);
+    ferry = { x: dir > 0 ? -20 : W + 20, dir };
+  }
+}
+
 function updateCart(dt) {
   if (cart) {
     cart.t += dt;
@@ -1282,15 +1319,21 @@ function updateUmbrella(dt) {
   if (umbrella.x < -30) umbrella = null;
 }
 
+// Which of the hand-drawn people the next passer-by is
+function pickCast() {
+  let n = Math.random();
+  return Object.keys(PASSERBY_CAST).find(k => (n -= PASSERBY_CAST[k]) < 0) || 'kid';
+}
+
 function spawnPasserby() {
   const dir = pick([-1, 1]), x = dir > 0 ? 0 : W;              // starts hidden behind a stall
   const free = ROWS.filter(y => !crowd.some(p => p.row === y && Math.abs(p.x - x) < SPAWN_GAP));
   if (!free.length) return;
-  const row = pickRow(free);
+  const row = pickRow(free), cast = pickCast();
   crowd.push({
     x, y: row, row, dir, speed: rand(CROWD_SPEED_MIN, CROWD_SPEED_MAX), walked: 0, slapped: false, stun: 0,
-    shirt: pick(SHIRTS), skin: pick(SKINS), hair: pick(HAIRS),
-    ...(Math.random() < COFFEE_PASSERSBY && { coffee: true, pants: pick(CUSTOMER_PANTS), shoes: pick(CUSTOMER_SHOES) }),
+    shirt: pick(SHIRTS), skin: pick(SKINS), hair: pick(cast === 'dog' ? DOGS : HAIRS),
+    cast, pants: pick(CUSTOMER_PANTS), shoes: pick(CUSTOMER_SHOES),
   });
 }
 
@@ -1516,6 +1559,7 @@ function update(dt) {
   updateEagle(dt);
   updateCup(dt);
   updateCart(dt);
+  updateFerry(dt);
   updateRelief(dt);
   updateCrowd(dt);
   if (fish) updateFish(dt);
@@ -1531,6 +1575,7 @@ function renderPlay() {
   show(sprites.background || floorLayer);
   const { wet } = weather, snowing = weather.kind === 'snow';
   if (wet < 1) drawGlimmer(1 - wet, clock);
+  drawFerry(clock);
   drawEagle();
   if (wet > 0) { if (snowing) drawSnowyGround(wet); else drawWetGround(wet, clock); }
   drawCart();
