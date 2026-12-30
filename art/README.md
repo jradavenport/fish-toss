@@ -39,6 +39,8 @@ Frames sit side by side, left to right.
 | dogwalk-1.png to dogwalk-3.png | any size | 1: a man walking his dog, to the right; the dog is in the hair marker color |
 | jogger-1.png, jogger-2.png, jogger-3.png | any size | 1: a jogger with earbuds, running left; the track suit is in the shirt marker color |
 | note-1.png to note-5.png | any size | 1: music notes that float up from the jogger; white, the game tints them |
+| nana-up.png, nana-walk-1.png, nana-walk-2.png | any size | 1: a grandmother with a book, a customer or passer-by, walking right; marker colors below, the skirt as pants |
+| bike-1.png to bike-3.png | any size | 1: a cyclist riding to the right, three pedal positions in order; the bike frame is in the shoe marker color |
 | ferry.png | any size | 1: a ferry on the bay, heading left |
 | snowman-1.png, snowman-2.png, snowman-splat.png | any size | 1: a waving snowman, two poses, and blown up by a fish; only when it snows |
 | hat-1.png to hat-3.png | any size | 1: the snowman wears one, and they blow across like the cup |

@@ -28,7 +28,7 @@
 'use strict';
 
 // Shown on the start and game over screens. Raise the last number for each version put online.
-const VERSION = '0.1.41';
+const VERSION = '0.1.42';
 
 // ===========================================================================
 // TUNING. Distances are logical pixels (the world is W x H), times are seconds.
@@ -227,14 +227,25 @@ const CAST = {
   kid:    { up: 'customer-up', walk: ['customer-walk-1', 'customer-walk-2'], shout: 65 },
   coffee: { up: 'coffee-up', walk: ['coffee-walk-4', 'coffee-walk-3', 'coffee-walk-1', 'coffee-walk-3'], hit: 'coffee-spill', left: true, shout: 73 },
   woman:  { up: 'woman-up', walk: ['woman-walk-1', 'woman-walk-2'], hit: 'woman-up', shout: 71 },
+  nana:   { up: 'nana-up', walk: ['nana-walk-1', 'nana-walk-2'], hit: 'nana-up', shout: 68 },
   dog:    { walk: ['dogwalk-1', 'dogwalk-3', 'dogwalk-2', 'dogwalk-3'], shout: 71, leads: 34 },    // a man and his dog; only the man can be hit. The dog leads by this much more than a stall hides
   jogger: { walk: ['jogger-2', 'jogger-1', 'jogger-3', 'jogger-1'], left: true, shout: 75, music: true },
+  bike:   { walk: ['bike-1', 'bike-2', 'bike-3'], shout: 67, leads: 26, trails: 14, stride: 1.6 },   // like the dog, only the rider can be hit. trails: how much farther to go before all of it is out of sight
 };
-const CUSTOMER_CAST = ['kid', 'coffee', 'woman'];             // equally likely
-const PASSERBY_CAST = { woman: 0.27, kid: 0.27, coffee: 0.18, dog: 0.18, jogger: 0.1 };   // the share of each, adding up to 1
-const JOGGER_SPEED_MIN = 65;      // the jogger is always among the faster walkers
+const CUSTOMER_CAST = ['kid', 'coffee', 'woman', 'nana'];     // equally likely
+const PASSERBY_CAST = { woman: 0.21, kid: 0.21, coffee: 0.15, dog: 0.14, nana: 0.14, jogger: 0.08, bike: 0.07 };   // the share of each, adding up to 1
+const CAST_SPEED = { jogger: [65, CROWD_SPEED_MAX], bike: [95, 120] };      // the jogger is among the faster walkers, and the bike beats them all
 const NOTES = ['note-1', 'note-2', 'note-3', 'note-4', 'note-5'], NOTE_COLORS = [C.yellow, C.waterLight, C.pink, C.white];
 const DOGS = ['#c98b3c', '#7a4a2b', '#d9c3a0', '#8d8f98'];     // golden, brown, cream, grey
+const NANA_HAIRS = ['#d8d8d8', '#f4f1de', '#aeb6c4', '#cdb7e0'];     // silver, white, steel, and a lavender rinse
+let nanas = 0;
+function hairFor(cast) {
+  if (cast === 'nana') {              // each nana gets the next color: everyone's hair colors, then her own
+    const all = [...new Set([...HAIRS, ...NANA_HAIRS])];
+    return all[nanas++ % all.length];
+  }
+  return pick(cast === 'dog' ? DOGS : HAIRS);
+}
 const CUSTOMER_PANTS = ['#4a78b8', '#5a6690', '#8d99ae', '#7d8a45', '#8c4468'];                        // jeans, navy, grey, olive, plum
 const CUSTOMER_SHOES = ['#43c69f', C.red, C.white, C.yellow, '#ff8c2e', C.pink];
 const SKINS = ['#f6cfae', '#d9a072', '#a86b43', '#6f4429'];
@@ -435,6 +446,12 @@ const ART = {
   'note-3':           { wide: 7.4, ax: 0.5, ay: 0.5 },
   'note-4':           { wide: 16.9, ax: 0.5, ay: 0.5 },
   'note-5':           { wide: 9.8, ax: 0.5, ay: 0.5 },
+  'bike-1':            { wide: 72.2, ax: 0.444, ay: 1 },          // ax is the middle of the rider; the frame is in the shoe color
+  'bike-2':            { wide: 72.6, ax: 0.436, ay: 1 },
+  'bike-3':           { wide: 71.6, ax: 0.448, ay: 1 },
+  'nana-up':          { wide: 37.8, ax: 0.425, ay: 1 },           // marker colors: blouse, skirt (pants), skin, hair and shoes; walking right
+  'nana-walk-1':      { wide: 24.1, ax: 0.479, ay: 1 },
+  'nana-walk-2':      { wide: 25.3, ax: 0.532, ay: 1 },
   ferry:               { wide: 36, ax: 0.5, ay: 1 },              // drawn heading left
   'lemonade-man-1':    { wide: 29.6, ax: 0.657, ay: 1 },           // ax is under the head; drawn walking left
   'lemonade-man-2':    { wide: 21.6, ax: 0.589, ay: 1 },
@@ -847,8 +864,8 @@ function drawMusic(p, time) {
   }
 }
 function drawPasserby(p) {
-  const step = Math.floor(p.walked / STRIDE), frame = step % 2, flip = p.dir < 0;
   const who = castOf(p);
+  const step = Math.floor(p.walked / STRIDE / (who?.stride || 1)), frame = step % 2, flip = p.dir < 0;
   if (who) {
     const hit = p.stun > 0 && who.hit, mirror = !hit || hit !== who.up ? (p.dir > 0) === !!who.left : false;
     const lag = who.leads ? Math.max(0, who.leads - p.walked / 2) * p.dir : 0;      // so the dog comes out from behind the stall, not out of thin air
@@ -1441,8 +1458,9 @@ function addCustomer() {
   }
   if (!spots.length) return;
   if (!customers.length) blockedFor = clearFor = 0;
+  const cast = pick(CUSTOMER_CAST);
   customers.push({
-    x: pick(spots), y: CUSTOMER_Y + (CUSTOMER_Y_NEAR - CUSTOMER_Y) * Math.random() ** CUSTOMER_BACK_BIAS, skin: pick(SKINS), hair: pick(HAIRS), shirt: pick(CUSTOMER_SHIRTS), pants: pick(CUSTOMER_PANTS), shoes: pick(CUSTOMER_SHOES), bubble: pick(BUBBLES), cast: pick(CUSTOMER_CAST), wants: pick(SALMON), patience: CUSTOMER_PATIENCE,
+    x: pick(spots), y: CUSTOMER_Y + (CUSTOMER_Y_NEAR - CUSTOMER_Y) * Math.random() ** CUSTOMER_BACK_BIAS, skin: pick(SKINS), hair: hairFor(cast), shirt: pick(CUSTOMER_SHIRTS), pants: pick(CUSTOMER_PANTS), shoes: pick(CUSTOMER_SHOES), bubble: pick(BUBBLES), cast, wants: pick(SALMON), patience: CUSTOMER_PATIENCE,
   });
   arriveIn = rand(EXTRA_ARRIVAL_MIN, EXTRA_ARRIVAL_MAX);
 }
@@ -1581,8 +1599,8 @@ function spawnPasserby() {
   if (!free.length) return;
   const row = pickRow(free), cast = pickCast();
   crowd.push({
-    x, y: row, row, dir, speed: rand(cast === 'jogger' ? JOGGER_SPEED_MIN : CROWD_SPEED_MIN, CROWD_SPEED_MAX), walked: 0, slapped: false, stun: 0,
-    shirt: pick(SHIRTS), skin: pick(SKINS), hair: pick(cast === 'dog' ? DOGS : HAIRS),
+    x, y: row, row, dir, speed: rand(...(CAST_SPEED[cast] || [CROWD_SPEED_MIN, CROWD_SPEED_MAX])), walked: 0, slapped: false, stun: 0,
+    shirt: pick(SHIRTS), skin: pick(SKINS), hair: hairFor(cast),
     cast, pants: pick(CUSTOMER_PANTS), shoes: pick(CUSTOMER_SHOES),
   });
 }
@@ -1631,7 +1649,10 @@ function updateCrowd(dt) {
     else p.x += p.dir * p.speed * pace * dt;
     p.walked += p.speed * pace * dt;
   }
-  crowd = crowd.filter(p => p.x >= -OFF_EDGE && p.x <= W + OFF_EDGE);
+  crowd = crowd.filter(p => {
+    const out = OFF_EDGE + (CAST[p.cast]?.trails || 0);
+    return p.x >= -out && p.x <= W + out;
+  });
 }
 
 // The aim follows the thumb gently for small moves and closely for big ones
