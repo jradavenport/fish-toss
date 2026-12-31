@@ -45,6 +45,7 @@ Frames sit side by side, left to right.
 | button-1.png to button-3.png | any size | 1: the pause menu's buttons, top to bottom, white for tinting |
 | pause-button.png | any size | 1: the pause button at the top |
 | hint-circle.png, hint-arrow-1.png to hint-arrow-3.png | any size | 1: the how-to-play hint, white for tinting; the arrows share one frame |
+| bigfoot-1.png, bigfoot-4.png, bigfoot-5.png, bigfoot-hit.png | any size | 1: Bigfoot, three steps walking right (4 comes between the others), and falling |
 | ferry.png | any size | 1: a ferry on the bay, heading left |
 | snowman-1.png, snowman-2.png, snowman-splat.png | any size | 1: a waving snowman, two poses, and blown up by a fish; only when it snows |
 | hat-1.png to hat-3.png | any size | 1: the snowman wears one, and they blow across like the cup |

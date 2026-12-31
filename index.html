@@ -28,7 +28,7 @@
 'use strict';
 
 // Shown on the start and game over screens. Raise the last number for each version put online.
-const VERSION = '0.1.46';
+const VERSION = '0.1.47';
 
 // ===========================================================================
 // TUNING. Distances are logical pixels (the world is W x H), times are seconds.
@@ -119,6 +119,10 @@ const EAGLE_SPEED = 48, EAGLE_Y = 43;
 const CUP_GAP_MIN = 20, CUP_GAP_MAX = 50, CUP_SPEED = 75;      // a coffee cup or a hat blowing across, in dry weather; decoration too
 const CART_GAP_MIN = 40, CART_GAP_MAX = 80, CART_SPEED = 22;   // the lemonade cart, along the back wall behind everyone; only in the sun
 const CART_Y = 138;
+// Bigfoot strolls along the same line in any weather, but never while the cart is out. Hitting him costs nothing and earns nothing, but the fish is used up.
+const BIGFOOT = { gapMin: 95, gapMax: 175, speed: 24, walk: [1, 4, 5, 4], step: 9, hit: { w: 36, h: 80 }, fall: 1.32 };     // walk: the order of his drawings, changing every step pixels. fall: seconds to tumble over the back wall and go under, as long as the scream
+const PLUNGE_AT = 1.03, PLUNGE_SOUND_AT = 0.86;     // seconds into the fall. The splash sound starts early because its loudest moment is 0.17 seconds in
+const WATERLINE = 67;             // where he goes under
 const FERRY_GAP_MIN = 40, FERRY_GAP_MAX = 80, FERRY_SPEED = 10, FERRY_Y = 67;       // a ferry crossing the bay, in any weather; decoration too
 const WEATHER_LENGTH_MIN = 21, WEATHER_LENGTH_MAX = 33;       // seconds each spell lasts; the cart needs 20 of sun to cross
 const WEATHER_FADE = 2;           // seconds to build up and to die away
@@ -175,13 +179,14 @@ const MENU = { x: W / 2, y: 226, w: 200, h: 72, gap: 10 };   // the pause menu's
 //   patience=2 to 60      seconds before a customer gives up
 //   snowpace=0.3 to 2     walking speed multiplier in snow
 //   weather=sun, rain or snow   only that weather, all the time
+//   bigfoot=1             Bigfoot comes right away, and keeps coming back
 //   loading=1 to 20       stretch the loading screen to at least this many seconds, to see it on a fast connection
 //   soundinfo=1           show how the sound is keeping up, to track down lag
 // ===========================================================================
-let SOUND_INFO = false, LOADING_MIN = 0;
+let BIGFOOT_NOW = false, SOUND_INFO = false, LOADING_MIN = 0;
 const settings = () => [
   `BOUNCES ${MAX_BOUNCES}`, `POWER ${+PULL_POWER}`, `AIM ${STEADY_AIM ? 'STEADY' : 'QUICK'}`, `DRAG ${AIM_STYLE.toUpperCase()}`,
-  `EARN ${SLAP_EARN_BACK}`, `ANGRY ${ANGRY_COST}`, `ORDERS ${ORDER_SCORES.slice(1).join('-')}`, `PATIENCE ${CUSTOMER_PATIENCE}`, `SNOWPACE ${SNOW_PACE}`, `WEATHER ${(WEATHER_ONLY || 'mixed').toUpperCase()}`,
+  `EARN ${SLAP_EARN_BACK}`, `ANGRY ${ANGRY_COST}`, `ORDERS ${ORDER_SCORES.slice(1).join('-')}`, `PATIENCE ${CUSTOMER_PATIENCE}`, `SNOWPACE ${SNOW_PACE}`, `WEATHER ${(WEATHER_ONLY || 'mixed').toUpperCase()}`, `BIGFOOT ${BIGFOOT_NOW ? 'NOW' : 'SOMETIMES'}`,
 ];
 const defaultSettings = settings();
 {
@@ -201,6 +206,7 @@ const defaultSettings = settings();
   option('orders', /^\d+,\d+$/, v => { ORDER_SCORES = [0, ...v.split(',').map(Number)]; });
   option('patience', number, v => within(v, 2, 60) && (CUSTOMER_PATIENCE = +v));
   option('weather', /^(sun|rain|snow)$/, v => { WEATHER_ONLY = v; });
+  option('bigfoot', /^[01]$/, v => { BIGFOOT_NOW = v === '1'; });
   option('loading', number, v => within(v, 1, 20) && (LOADING_MIN = +v));
   option('soundinfo', /^[01]$/, v => { SOUND_INFO = v === '1'; });
   option('snowpace', number, v => within(v, 0.3, 2) && (SNOW_PACE = +v));
@@ -264,6 +270,8 @@ const SOUND_FILES = {
   throw: ['throw.wav'],
   slap: ['slap.wav'],
   catch: ['catch.wav'],
+  scream: ['scream.mp3'],                    // the Wilhelm scream, public domain (CC0): freesound.org/s/813308
+  splash: ['splash.mp3'],                    // also CC0: freesound.org/s/845003
 };
 
 const sound = {
@@ -272,6 +280,8 @@ const sound = {
   flightEnd() {},     // ...and stop it here
   slap() { play('slap'); },
   splat() { play('slap'); },                 // the snowman; give him his own sound here
+  bigfoot() { play('scream'); },
+  plunge() { play('splash'); },              // Bigfoot hits the water
   catch() { play('catch'); },
   gameOver() {},
   slapForgiven() {},  // enough catches to earn back a slap
@@ -464,6 +474,10 @@ const ART = {
   'lemonade-man-1':    { wide: 29.6, ax: 0.657, ay: 1 },           // ax is under the head; drawn walking left
   'lemonade-man-2':    { wide: 21.6, ax: 0.589, ay: 1 },
   'lemonade-cart':     { wide: 54.4, ax: 0, ay: 1 },
+  'bigfoot-hit':      { wide: 56.3, ax: 0.419, ay: 1 },              // drawn walking right, at full size
+  'bigfoot-1':        { wide: 41.4, ax: 0.624, ay: 1 },              // lined up by the face, so his head glides
+  'bigfoot-4':        { wide: 31.8, ax: 0.538, ay: 1 },
+  'bigfoot-5':        { wide: 41.3, ax: 0.645, ay: 1 },
   'word-king':         { wide: 32, ax: 0.5, ay: 0.5 },
   'word-coho':         { wide: 32, ax: 0.5, ay: 0.5 },
   'word-pink':         { wide: 30, ax: 0.5, ay: 0.5 },
@@ -1153,6 +1167,29 @@ function drawCup() {
   drawScan(what, x, y - Math.abs(Math.sin(t * 3.1)) * 9, dir * t * 4 + Math.sin(t * 5) * 0.4);
 }
 
+function drawBigfoot() {
+  if (!bigfoot) return;
+  const { x, dir, walked, hit } = bigfoot, left = dir < 0, facing = left ? Math.PI : 0;
+  if (hit === null) { drawScan(`bigfoot-${BIGFOOT.walk[Math.floor(walked / BIGFOOT.step) % BIGFOOT.walk.length]}`, x, CART_Y, facing, left); return; }
+  const fall = bigfootFall(), half = 38 * fall.size;
+  if (dirty) showChunky();
+  display.save();
+  if (fall.down > 0) {                                         // on the way down he's behind the wall, and sinks out of sight
+    display.beginPath(); display.rect(0, 0, canvas.width, WATERLINE * canvas.width / W); display.clip();
+  }
+  drawScan('bigfoot-hit', fall.x - Math.sin(fall.turn) * half, fall.y + Math.cos(fall.turn) * half, facing + fall.turn, left, fall.size);
+  display.restore();
+}
+
+function drawPlunge({ x, t, life }) {
+  const k = t / life, size = Math.min(1, k * 5) * (1 - k ** 3);
+  if (size > 0) for (const [n, dx, big] of [[2, 0, 2.7], [1, -27, 2], [3, 26, 2]]) if (sprites[`splash-${n}`]) drawScan(`splash-${n}`, x + dx * (0.6 + k * 0.7), WATERLINE + 2, 0, false, big * size);
+  for (let i = 0; i < 8; i++) {                                // drops fly up and fall back in
+    const y = WATERLINE - (105 + scatter(i, 41) * 70) * t + 190 * t * t;
+    if (y < WATERLINE && sprites[`drop-${i % 4 + 1}`]) drawScan(`drop-${i % 4 + 1}`, x + (i - 3.5) * (6 + t * 22), y, 0, false, 1.9);
+  }
+}
+
 // The man and his cart are separate pictures, so only his legs change as they go. Always to the left: he pulls it, and the sign has to read right.
 function drawCart() {
   if (!cart || !sprites['lemonade-cart'] || !sprites['lemonade-man-1'] || !sprites['lemonade-man-2']) return;
@@ -1347,6 +1384,8 @@ function drawEffect(e) {
     if (!drawNumber('+1', e.who.x, e.who.y - 15 - 52 * PEOPLE_SIZE - k * 12, 1, C.yellow, true)) text('+1', e.who.x, e.who.y - 76 - k * 12, 2, C.yellow, 'center');
   } else if (e.type === 'drop') {                              // spent fish flops to the floor
     if (k < 0.6 || Math.floor(e.t * 16) % 2) drawFish(e.x, e.y + Math.min(1, k * 3) * e.fall, e.angle, e.kind, 1, e.flip);
+  } else if (e.type === 'plunge') {
+    drawPlunge(e);
   } else if (e.type === 'splat') {
     drawSplat(e);
   } else if (e.type === 'say') {
@@ -1410,6 +1449,7 @@ let queued = null;                // the salmon tapped to throw next, waiting in
 let umbrella = null;              // { wait, t, x, y }: seconds until it blows in, seconds since, and where it is
 let snowman;                      // { x, y, right, hat, grown } while one is standing
 let cup, cupIn;                   // { x, y, dir, t } while one is blowing by, and seconds until the next
+let bigfoot, bigfootIn;           // { x, dir, walked, hit } while he's out; hit: seconds since he was slapped, or null
 let cart, cartIn;                 // { x, t }, the same
 let ferry, ferryIn;               // { x, dir }, the same
 let eagle, eagleIn;               // { x, dir, t } while one is gliding by, and seconds until the next
@@ -1439,6 +1479,7 @@ function newGame() {
   eagle = null; eagleIn = rand(4, EAGLE_GAP_MIN);
   cup = null; cupIn = rand(10, CUP_GAP_MIN);
   cart = null; cartIn = rand(8, CART_GAP_MIN);
+  bigfoot = null; bigfootIn = BIGFOOT_NOW ? 1 : rand(12, 150);
   ferry = null; ferryIn = rand(3, 25);
   weather = { kind: 'rain', wet: 0, sky: 0, pale: 0 };
   startWeather(pickWeather(WEATHER_START));
@@ -1470,7 +1511,7 @@ function goToTitle() {            // gives up the round
 const MENU_ITEMS = [
   { label: () => 'RESUME', words: () => ['word-resume'], button: 'button-1', color: () => '#3bb273', tap: () => { paused = false; } },
   { label: () => muted ? 'SOUND OFF' : 'SOUND ON', words: () => ['word-sound', muted ? 'word-off' : 'word-on'], button: 'button-2', color: () => muted ? '#8a93a8' : '#3a9be0', tap: toggleMute },
-  { label: () => 'RESTART', words: () => ['word-restart'], button: 'button-3', color: () => '#ff7a45', tap: goToTitle },
+  { label: () => 'RESTART', words: () => ['word-restart'], button: 'button-3', color: () => '#ff6fa3', tap: goToTitle },
 ];
 const menuBox = i => ({ x: MENU.x - MENU.w / 2, y: MENU.y + i * (MENU.h + MENU.gap), w: MENU.w, h: MENU.h });
 const menuItemAt = p => MENU_ITEMS.find((_, i) => {
@@ -1598,6 +1639,37 @@ function updateFerry(dt) {
   }
 }
 
+// Where the slapped Bigfoot is on his way over the wall. x, y: his middle. k: 0 when he takes off, 1 when he's under
+function bigfootFall() {
+  const k = Math.min(1, bigfoot.hit / BIGFOOT.fall), up = Math.min(1, k * 2), down = Math.max(0, k * 2 - 1);
+  const end = Math.max(48, Math.min(W - 48, bigfoot.x + bigfoot.dir * 26));       // tumbling the way he was going, but clear of the stalls
+  return { k, down, x: bigfoot.x + (end - bigfoot.x) * k, y: CART_Y - 38 - 56 * (1 - (1 - up) ** 2) + 54 * down ** 2, size: 1 - 0.4 * up, turn: bigfoot.dir * Math.PI * k };
+}
+
+function updateBigfoot(dt) {
+  if (bigfoot) {
+    const leave = () => { bigfoot = null; bigfootIn = BIGFOOT_NOW ? 3 : rand(BIGFOOT.gapMin, BIGFOOT.gapMax); };
+    if (bigfoot.hit !== null) {
+      const before = bigfoot.hit, passed = at => before < at && bigfoot.hit >= at;
+      bigfoot.hit += dt;
+      const { k, x } = bigfootFall();
+      if (passed(PLUNGE_SOUND_AT) && mode === 'play') sound.plunge();
+      if (passed(PLUNGE_AT)) effects.push({ type: 'plunge', x, t: 0, life: 1 });
+      if (k >= 1) leave();
+      return;
+    }
+    bigfoot.x += bigfoot.dir * BIGFOOT.speed * dt;
+    bigfoot.walked += BIGFOOT.speed * dt;
+    if (bigfoot.x < -30 || bigfoot.x > W + 30) leave();
+  } else {
+    bigfootIn -= dt;
+    if (bigfootIn <= 0 && !cart && [...BIGFOOT.walk, 'hit'].every(n => sprites[`bigfoot-${n}`])) {
+      const dir = pick([-1, 1]);
+      bigfoot = { x: dir > 0 ? -28 : W + 28, dir, walked: 0, hit: null };
+    }
+  }
+}
+
 function updateCart(dt) {
   if (cart) {
     cart.t += dt;
@@ -1606,7 +1678,7 @@ function updateCart(dt) {
   } else {
     cartIn -= dt;
     const sunnyLongEnough = !weather.on && weather.sky === 0 && weather.left > (W + 85) / CART_SPEED;
-    if (cartIn <= 0 && sunnyLongEnough) cart = { x: W + 20, t: 0 };       // otherwise it waits for the next sunny spell
+    if (cartIn <= 0 && sunnyLongEnough && !bigfoot) cart = { x: W + 20, t: 0 };       // otherwise it waits for the next sunny spell
   }
 }
 
@@ -1849,6 +1921,14 @@ function updateFish(dt) {
       return;
     }
 
+    if (bigfoot && bigfoot.hit === null && touches(bigfoot.x, CART_Y, BIGFOOT.hit)) {
+      bigfoot.hit = 0;
+      dropFish(Math.max(0, CART_Y - fish.y));
+      endFlight();
+      sound.bigfoot();
+      return;
+    }
+
     if (snowman && snowman.grown > 0.5 && touches(snowman.x, snowman.y, SNOWMAN.hit)) {
       effects.push({ type: 'splat', ...snowman, t: 0, life: 1.4 });
       dropFish(Math.max(0, snowman.y - fish.y));
@@ -1890,6 +1970,7 @@ function update(dt) {
   updateEagle(dt);
   updateCup(dt);
   updateCart(dt);
+  updateBigfoot(dt);
   updateFerry(dt);
   updateRelief(dt);
   updateCrowd(dt);
@@ -1929,6 +2010,7 @@ function renderPlay() {
   if (weather.sky > 0) drawClouds(weather, clock);
   if (wet > 0) { if (snowing) drawSnowyGround(wet); else drawWetGround(wet, clock); }
   drawCart();
+  drawBigfoot();
   drawUmbrella();
   drawCup();
   [...customers, ...crowd, ...(snowman ? [snowman] : [])].sort((a, b) => a.y - b.y).forEach(p => p === snowman ? drawSnowman(p, clock) : p.wants ? drawCustomer(p, clock, null) : drawPasserby(p));
