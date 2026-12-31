@@ -41,12 +41,16 @@ Frames sit side by side, left to right.
 | note-1.png to note-5.png | any size | 1: music notes that float up from the jogger; white, the game tints them |
 | nana-up.png, nana-walk-1.png, nana-walk-2.png | any size | 1: a grandmother with a book, a customer or passer-by, walking right; marker colors below, the skirt as pants |
 | bike-1.png to bike-3.png | any size | 1: a cyclist riding to the right, three pedal positions in order; the bike frame is in the shoe marker color |
+| word-paused.png, word-resume.png, word-restart.png, word-sound.png, word-on.png, word-off.png | any size | 1: white lettering for the pause menu, tinted by the game |
+| button-1.png to button-3.png | any size | 1: the pause menu's buttons, top to bottom, white for tinting |
+| pause-button.png | any size | 1: the pause button at the top |
+| hint-circle.png, hint-arrow-1.png to hint-arrow-3.png | any size | 1: the how-to-play hint, white for tinting; the arrows share one frame |
 | ferry.png | any size | 1: a ferry on the bay, heading left |
 | snowman-1.png, snowman-2.png, snowman-splat.png | any size | 1: a waving snowman, two poses, and blown up by a fish; only when it snows |
 | hat-1.png to hat-3.png | any size | 1: the snowman wears one, and they blow across like the cup |
 | cloud-1.png to cloud-3.png | any size | 1: white clouds, tinted for rain and snow |
-| flake-1.png to flake-3.png, snow-pile-1.png, snow-pile-2.png | any size | 1: falling snow, and snow on the ground |
-| drop-1.png to drop-4.png, splash-1.png, splash-2.png, puddle-1.png to puddle-3.png | any size | 1: falling rain, and rain on the ground |
+| flake-1.png to flake-3.png, snow-pile-1.png to snow-pile-4.png | any size | 1: falling snow, and snow on the ground (snow-pile-3 isn't used in the game) |
+| drop-1.png to drop-4.png, splash-1.png to splash-3.png, puddle-1.png to puddle-4.png | any size | 1: falling rain, and rain on the ground |
 | umbrella.png, eagle.png, eagle-down.png | any size | 1: the eagle faces right, wings up and wings down |
 | cup.png | any size | 1: a coffee cup that blows across |
 | lemonade-cart.png | any size | 1: wheels at the bottom edge |

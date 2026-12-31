@@ -28,7 +28,7 @@
 'use strict';
 
 // Shown on the start and game over screens. Raise the last number for each version put online.
-const VERSION = '0.1.45';
+const VERSION = '0.1.46';
 
 // ===========================================================================
 // TUNING. Distances are logical pixels (the world is W x H), times are seconds.
@@ -131,8 +131,8 @@ const RAIN_DROPS = 80, RAIN_SPLASHES = 26;
 const RAIN_SPEED = 620;
 // The hand-drawn weather, used in place of the pixels above once its pictures have loaded
 const CLOUDS = 7, DRAWN_FLAKES = 90, DRAWN_SPLASHES = 14;
-const PUDDLES = [[1, 92, 232], [2, 266, 178], [3, 212, 336], [2, 112, 408], [1, 274, 444], [3, 78, 306]];             // which drawing, and where
-const SNOW_PILES = [[1, 62, 226], [2, 300, 268], [2, 128, 330], [1, 284, 404], [2, 206, 206], [1, 158, 388], [2, 54, 372]];
+const PUDDLES = [[1, 92, 232], [2, 266, 178], [3, 212, 336], [4, 112, 408], [1, 274, 444], [4, 78, 306]];             // which drawing, and where
+const SNOW_PILES = [[1, 62, 226], [2, 300, 268], [2, 128, 330], [4, 284, 404], [4, 206, 206], [1, 158, 388], [2, 54, 372]];
 // The snowman stands among the crowd. Any fish blows him up: it costs nothing and earns nothing, but the fish is used up.
 const SNOWMAN = { size: 1.15, ys: [232, 288, 345], hit: { w: 50, h: 66 }, back: 7 };      // back: seconds until another one, if it's still snowing
 const HATS = ['hat-1', 'hat-2', 'hat-3'];              // the snowman wears one; they also blow by in dry weather, like the cup
@@ -159,7 +159,7 @@ const SLOT_GRAB_PAD = 14;                           // extra thumb room above an
 
 const MUTE_BUTTON = { x: W / 2, w: 76, h: 34 };      // in the strip at the top; reaches up off the canvas too
 const TOP_PAIR = 24;              // during play, pause and mute sit this far either side of the middle
-const MENU = { x: W / 2, y: 236, w: 200, h: 46, gap: 14 };   // the pause menu's buttons, top one first
+const MENU = { x: W / 2, y: 226, w: 200, h: 72, gap: 10 };   // the pause menu's buttons, top one first
 
 // ===========================================================================
 // PLAYTEST OPTIONS. Add these to the page address to try a variant for that visit only, such as
@@ -427,6 +427,9 @@ const ART = {
   'puddle-1':         { wide: 52, ax: 0.5, ay: 0.5 },
   'puddle-2':         { wide: 52, ax: 0.5, ay: 0.5 },
   'puddle-3':         { wide: 46, ax: 0.5, ay: 0.5 },
+  'snow-pile-4':      { wide: 42, ax: 0.5, ay: 1 },
+  'splash-3':         { wide: 17, ax: 0.5, ay: 1 },
+  'puddle-4':         { wide: 50, ax: 0.5, ay: 0.5 },
   umbrella:            { wide: 42, ax: 0.5, ay: 0.5 },
   cup:                 { wide: 15, ax: 0.5, ay: 0.5 },
   'customer-up':       { wide: 29.5, ax: 0.44, ay: 1 },           // in the marker colors below; ax is the middle of the body
@@ -474,6 +477,19 @@ const ART = {
   'tap-to-start':      { wide: 168, ax: 0.5, ay: 0.5 },
   'tap-to-restart':    { wide: 216, ax: 0.5, ay: 0.5 },
   'get-on-out':        { wide: 232, ax: 0.5, ay: 0.5 },
+  'word-paused':      { wide: 176, ax: 0.5, ay: 0.5 },
+  'word-resume':      { wide: 112, ax: 0.5, ay: 0.5 },
+  'word-restart':     { wide: 112, ax: 0.5, ay: 0.5 },
+  'word-sound':       { wide: 92, ax: 0.5, ay: 0.5 },
+  'word-on':          { wide: 38.6, ax: 0.5, ay: 0.5 },
+  'word-off':         { wide: 42, ax: 0.5, ay: 0.5 },
+  'button-1':         { wide: 186, ax: 0.5, ay: 0.5 },   // the pause menu, top to bottom; white, for the game to tint
+  'button-2':         { wide: 170, ax: 0.5, ay: 0.5 },
+  'button-3':         { wide: 150, ax: 0.5, ay: 0.5 },
+  'hint-circle':      { wide: 64, ax: 0.5, ay: 0.5 },
+  'hint-arrow-1':     { wide: 46, ax: 0.5, ay: 1 },   // nearest the fish. All three share one frame, so they line up as drawn
+  'hint-arrow-2':     { wide: 46, ax: 0.5, ay: 1 },
+  'hint-arrow-3':     { wide: 46, ax: 0.5, ay: 1 },
   'strike':            { wide: 19, ax: 0.5, ay: 0.5 },
   'digit-plus':        { wide: 11.8, ax: 0, ay: 0.5 },
   'digit-0':           { wide: 16.3, ax: 0, ay: 0.5 },
@@ -489,6 +505,7 @@ const ART = {
   'dot-1':             { wide: 12, ax: 0.5, ay: 0.5 },            // the dots of the ! ? !, also white
   'dot-2':             { wide: 11, ax: 0.5, ay: 0.5 },
   'dot-3':             { wide: 14.7, ax: 0.5, ay: 0.5 },
+  'pause-button':     { wide: 22, ax: 0.5, ay: 0.5 },
   'pow-1':             { wide: 132, ax: 0.5, ay: 0.5 },           // behind the word slap, and smaller behind the fish
   'pow-2':             { wide: 132, ax: 0.5, ay: 0.5 },
   'bubble-1':          { wide: 60, ax: 0.5, ay: 0 },              // the tail is the bottom 10 of its 53 height
@@ -1064,7 +1081,7 @@ function drawPuddles(wet, time) {
     if (k > 0.5) continue;
     const x = puddle ? puddle[1] + (scatter(i, n + 2) - 0.5) * 24 : STALL_W + 14 + scatter(i, n + 2) * (W - STALL_W * 2 - 28);
     const y = puddle ? puddle[2] : 95 + scatter(i, n + 9) * (TRAY.y - 105);
-    drawScan(`splash-${(i + n) % 2 + 1}`, x, y, 0, false, 0.45 + k);
+    drawScan(`splash-${(i + n) % 3 + 1}`, x, y, 0, false, 0.45 + k);
   }
 }
 
@@ -1148,7 +1165,7 @@ function drawWetGround(wet, time) {
   g.globalAlpha = wet * 0.22;
   rect(0, 28, W, H - 28, C.ink);
   g.globalAlpha = 1;
-  if (haveArt('puddle', 3) && haveArt('splash', 2)) { drawPuddles(wet, time); return; }
+  if (haveArt('puddle', 4) && haveArt('splash', 3)) { drawPuddles(wet, time); return; }
   for (let i = 0; i < RAIN_SPLASHES * wet; i++) {
     const t = time * 3 + scatter(i, 1), n = Math.floor(t), k = t - n;
     const x = STALL_W + scatter(i, n + 2) * (W - STALL_W * 2), y = 90 + scatter(i, n + 9) * (H - 100);
@@ -1179,7 +1196,7 @@ function drawSnowyGround(wet) {
   g.globalAlpha = wet * 0.14;
   rect(0, 28, W, H - 28, C.white);
   g.globalAlpha = 1;
-  if (haveArt('snow-pile', 2)) { drawSnowPiles(wet); return; }
+  if (SNOW_PILES.every(([n]) => sprites[`snow-pile-${n}`])) { drawSnowPiles(wet); return; }
   g.globalAlpha = 0.75;
   for (let i = 0; i < SNOW_PATCHES * wet; i++) {               // it settles patch by patch, and melts in reverse
     const x = STALL_W + scatter(i, 6) * (W - STALL_W * 2 - 22), y = 88 + scatter(i, 7) * (H - 96);
@@ -1215,6 +1232,7 @@ const muteX = () => MUTE_BUTTON.x + (mode === 'play' ? TOP_PAIR : 0);
 
 function drawPauseButton() {
   const x = MUTE_BUTTON.x - TOP_PAIR;
+  if (sprites['pause-button']) { drawScan('pause-button', x, 14); return; }
   rect(x - 8, 5, 6, 18, '#f0eddb');
   rect(x + 2, 5, 6, 18, '#f0eddb');
 }
@@ -1223,9 +1241,17 @@ function drawPauseMenu() {
   g.globalAlpha = 0.8;
   rect(0, 0, W, H, C.ink);
   g.globalAlpha = 1;
-  text('PAUSED', W / 2, MENU.y - 62, 3, C.white, 'center');
+  if (sprites['word-paused']) drawScan('word-paused', W / 2, MENU.y - 52, 0, false, 1, C.white);
+  else text('PAUSED', W / 2, MENU.y - 62, 3, C.white, 'center');
   MENU_ITEMS.forEach((item, i) => {
-    const { x, y, w, h } = menuBox(i), main = i === 0;
+    const { x, y, w, h } = menuBox(i), main = i === 0, words = item.words();
+    if ([item.button, ...words].every(n => sprites[n])) {
+      drawScan(item.button, W / 2, y + h / 2, 0, false, 1, item.color());
+      const gap = 8;
+      let left = W / 2 - (words.reduce((sum, n) => sum + ART[n].wide, 0) + gap * (words.length - 1)) / 2;
+      for (const n of words) { drawScan(n, left + ART[n].wide / 2, y + h / 2, 0, false, 1, C.white); left += ART[n].wide + gap; }
+      return;
+    }
     rect(x, y, w, h, main ? C.yellow : C.white);
     if (!main) rect(x + 2, y + 2, w - 4, h - 4, C.ink);
     text(item.label(), W / 2, y + h / 2 - 10, 2, main ? C.ink : C.white, 'center', false);
@@ -1442,9 +1468,9 @@ function goToTitle() {            // gives up the round
   mode = 'title';
 }
 const MENU_ITEMS = [
-  { label: () => 'RESUME', tap: () => { paused = false; } },
-  { label: () => muted ? 'SOUND OFF' : 'SOUND ON', tap: toggleMute },
-  { label: () => 'RESTART', tap: goToTitle },
+  { label: () => 'RESUME', words: () => ['word-resume'], button: 'button-1', color: () => '#3bb273', tap: () => { paused = false; } },
+  { label: () => muted ? 'SOUND OFF' : 'SOUND ON', words: () => ['word-sound', muted ? 'word-off' : 'word-on'], button: 'button-2', color: () => muted ? '#8a93a8' : '#3a9be0', tap: toggleMute },
+  { label: () => 'RESTART', words: () => ['word-restart'], button: 'button-3', color: () => '#ff7a45', tap: goToTitle },
 ];
 const menuBox = i => ({ x: MENU.x - MENU.w / 2, y: MENU.y + i * (MENU.h + MENU.gap), w: MENU.w, h: MENU.h });
 const menuItemAt = p => MENU_ITEMS.find((_, i) => {
@@ -1876,6 +1902,24 @@ function update(dt) {
 // ===========================================================================
 // RENDER
 // ===========================================================================
+// Before the first throw: a circle blinks over the fish to pick up, then arrows light up one by one toward the customer who wants it
+const HINT_LOOP = 2.6;
+function drawThrowHint() {
+  const wanted = SLOT_X[SALMON.indexOf(customers[0].wants)];
+  if (sprites['hint-circle'] && haveArt('hint-arrow', 3)) {
+    const t = clock % HINT_LOOP, x = queued ? FISH_HOME.x : wanted, y = queued ? FISH_HOME.y : TRAY.y + 20;
+    if (t > 0.9 || t % 0.45 < 0.28) drawScan('hint-circle', x, y, 0, false, 1, C.yellow);
+    const aim = AIM_STYLE === 'back' ? Math.PI : Math.atan2(customers[0].x - FISH_HOME.x, FISH_HOME.y - customers[0].y);     // the way the thumb should go
+    for (let i = 1; i <= 3; i++) if (t > 0.7 + i * 0.25 && t < HINT_LOOP - 0.2) drawScan(`hint-arrow-${i}`, x + Math.sin(aim) * 36, y - Math.cos(aim) * 36, aim, false, 1, C.yellow);
+    return;
+  }
+  const back = AIM_STYLE === 'back' || (AIM_STYLE === 'both' && clock % 2.8 >= 1.4);   // both: show each in turn
+  const t = clock % 1.4 / 1.4, slide = 50 * (1 - (1 - t) ** 2) * (back ? 1 : -1);        // a thumb: it lands, slides, and lifts
+  const wide = 17 * Math.min(1, t / 0.12, (1 - t) / 0.12);
+  // With a fish in hand it goes on open floor, as a drag from the tray would grab that fish
+  if (wide > 1) drawDot('dot-1', queued ? W / 2 + 70 : wanted, (queued ? FISH_HOME.y : TRAY.y + 26) + slide, wide, C.yellow);
+}
+
 function renderPlay() {
   show(sprites.background || floorLayer);
   const { wet } = weather, snowing = weather.kind === 'snow';
@@ -1906,11 +1950,7 @@ function renderPlay() {
   if (mode === 'title') {
     if (Math.floor(clock * 2) % 2 === 0 && !drawWords('tap-to-start', W / 2 - 9, 583)) text('TAP TO START', W / 2, 574, 2, C.yellow, 'center');
   } else if (!hasThrown && !drag) {
-    const back = AIM_STYLE === 'back' || (AIM_STYLE === 'both' && clock % 2.8 >= 1.4);   // both: show each in turn
-    const t = clock % 1.4 / 1.4, slide = 50 * (1 - (1 - t) ** 2) * (back ? 1 : -1);        // a thumb: it lands, slides, and lifts
-    const wide = 17 * Math.min(1, t / 0.12, (1 - t) / 0.12);
-    // With a fish in hand it goes on open floor, as a drag from the tray would grab that fish
-    if (wide > 1) drawDot('dot-1', queued ? W / 2 + 70 : SLOT_X[SALMON.indexOf(customers[0].wants)], (queued ? FISH_HOME.y : TRAY.y + 26) + slide, wide, C.yellow);
+    drawThrowHint();
   }
 }
 
