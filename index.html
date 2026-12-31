@@ -28,7 +28,7 @@
 'use strict';
 
 // Shown on the start and game over screens. Raise the last number for each version put online.
-const VERSION = '0.1.42';
+const VERSION = '0.1.43';
 
 // ===========================================================================
 // TUNING. Distances are logical pixels (the world is W x H), times are seconds.
@@ -71,6 +71,7 @@ const SPAWN_JITTER = 0.5;         // +/- fraction of the interval
 const SPAWN_GAP = 66;             // keep a row's entrance clear by this much
 const CROWD_WARMUP = 8;           // seconds of crowd simulated before play starts
 const OFF_EDGE = 12;              // they start and finish this far off the side, so the stalls hide all of them
+const ENTRY_SAFE = 30;            // a passer-by can't be hit until they're this far out from the stall they came from; fish fly over them
 const PERSON_HIT = { w: 14 * PEOPLE_SIZE, h: 42 * PEOPLE_SIZE };
 
 // Crowd relief: if there's been no clear shot for a moment, nobody new enters until one opens.
@@ -109,6 +110,8 @@ const WEATHER_START = { sun: 0.4, rain: 0.4, snow: 0.2 };    // and what a round
 let WEATHER_ONLY = null;          // keeps one kind of weather, for a look at it
 const RAIN_PACE = 1.35;           // walking speed multiplier in a full shower
 let SNOW_PACE = 0.85;           // and in full snow
+const RAIN_CROWD = 0.7, SNOW_CROWD = 0.65;         // how often passers-by arrive in bad weather, next to sun
+const RAIN_CUSTOMERS = 0.5, SNOW_CUSTOMERS = 0.7;  // and how quickly a 2nd or 3rd customer joins
 const UMBRELLA_CHANCE = 1;        // how many showers blow a lost umbrella across the market; it's only decoration
 const UMBRELLA_SPEED = 90, UMBRELLA_SPIN = 2.2;     // to the left, the way the rain slants
 const EAGLE_GAP_MIN = 20, EAGLE_GAP_MAX = 45;       // seconds between eagles gliding over the mountains, in dry weather
@@ -225,7 +228,7 @@ const CUSTOMER_SHIRTS = [C.yellow, C.green, C.pink, C.purple, C.white, C.waterLi
 // The hand-drawn people. up: waiting for a fish; walk: two steps; hit: slapped, if there's a drawing for it; left: drawn walking left.
 const CAST = {
   kid:    { up: 'customer-up', walk: ['customer-walk-1', 'customer-walk-2'], shout: 65 },
-  coffee: { up: 'coffee-up', walk: ['coffee-walk-4', 'coffee-walk-3', 'coffee-walk-1', 'coffee-walk-3'], hit: 'coffee-spill', left: true, shout: 73 },
+  coffee: { up: 'coffee-up', walk: ['coffee-walk-4', 'coffee-walk-3', 'coffee-walk-1', 'coffee-walk-3'], hit: 'coffee-spill', left: true, shout: 66 },
   woman:  { up: 'woman-up', walk: ['woman-walk-1', 'woman-walk-2'], hit: 'woman-up', shout: 71 },
   nana:   { up: 'nana-up', walk: ['nana-walk-1', 'nana-walk-2'], hit: 'nana-up', shout: 68 },
   dog:    { walk: ['dogwalk-1', 'dogwalk-3', 'dogwalk-2', 'dogwalk-3'], shout: 71, leads: 34 },    // a man and his dog; only the man can be hit. The dog leads by this much more than a stall hides
@@ -233,7 +236,9 @@ const CAST = {
   bike:   { walk: ['bike-1', 'bike-2', 'bike-3'], shout: 67, leads: 26, trails: 14, stride: 1.6 },   // like the dog, only the rider can be hit. trails: how much farther to go before all of it is out of sight
 };
 const CUSTOMER_CAST = ['kid', 'coffee', 'woman', 'nana'];     // equally likely
-const PASSERBY_CAST = { woman: 0.21, kid: 0.21, coffee: 0.15, dog: 0.14, nana: 0.14, jogger: 0.08, bike: 0.07 };   // the share of each, adding up to 1
+const PASSERBY_CAST = { dog: 18, kid: 16.5, woman: 16.5, coffee: 16.5, nana: 16.5, jogger: 8, bike: 8 };   // how common each is, next to the others
+const CAST_WEATHER = { rain: { jogger: 0.5 }, snow: { jogger: 0.35, bike: 0 } };     // multiplies those in bad weather
+const BIKE_CROSSING = 5.5;        // no bike sets out with less than this left before the weather changes, so none is caught in snow
 const CAST_SPEED = { jogger: [65, CROWD_SPEED_MAX], bike: [95, 120] };      // the jogger is among the faster walkers, and the bike beats them all
 const NOTES = ['note-1', 'note-2', 'note-3', 'note-4', 'note-5'], NOTE_COLORS = [C.yellow, C.waterLight, C.pink, C.white];
 const DOGS = ['#c98b3c', '#7a4a2b', '#d9c3a0', '#8d8f98'];     // golden, brown, cream, grey
@@ -427,11 +432,11 @@ const ART = {
   'customer-up':       { wide: 29.5, ax: 0.44, ay: 1 },           // in the marker colors below; ax is the middle of the body
   'customer-walk-1':   { wide: 35.7, ax: 0.393, ay: 1 },
   'customer-walk-2':   { wide: 27.1, ax: 0.384, ay: 1 },
-  'coffee-up':         { wide: 23.5, ax: 0.518, ay: 1 },          // the coffee drinker: same marker colors, but drawn walking left
-  'coffee-walk-1':     { wide: 25.8, ax: 0.565, ay: 1 },
-  'coffee-walk-3':    { wide: 23.1, ax: 0.63, ay: 1 },            // the same person with new legs: passing, then striding
-  'coffee-walk-4':    { wide: 23.1, ax: 0.63, ay: 1 },
-  'coffee-spill':      { wide: 27.3, ax: 0.72, ay: 1 },
+  'coffee-up':         { wide: 21.2, ax: 0.518, ay: 1 },          // the coffee drinker: same marker colors, but drawn walking left
+  'coffee-walk-1':     { wide: 23.2, ax: 0.565, ay: 1 },
+  'coffee-walk-3':    { wide: 20.8, ax: 0.63, ay: 1 },            // the same person with new legs: passing, then striding
+  'coffee-walk-4':    { wide: 20.8, ax: 0.63, ay: 1 },
+  'coffee-spill':      { wide: 24.6, ax: 0.72, ay: 1 },
   'woman-up':          { wide: 30.2, ax: 0.496, ay: 1 },          // same marker colors, walking right
   'woman-walk-1':      { wide: 14.4, ax: 0.47, ay: 1 },
   'woman-walk-2':      { wide: 22.4, ax: 0.55, ay: 1 },
@@ -1489,7 +1494,7 @@ function updateCustomers(dt) {
   for (const v of vacated) v.left -= dt;
   vacated = vacated.filter(v => v.left > 0);
   if (customers.length >= maxOrders()) return;
-  arriveIn -= dt;
+  arriveIn -= dt * inWeather(RAIN_CUSTOMERS, SNOW_CUSTOMERS);
   if (!customers.length || arriveIn <= 0) addCustomer();       // someone is always waiting; extras trickle in
 }
 
@@ -1520,7 +1525,7 @@ function updateWeather(dt) {
   w.sky = ease(w.sky, w.on);
   if (w.on) w.pale = ease(w.pale, w.now === 'snow');
   updateSnowman(dt);
-  pace = 1 + ((w.kind === 'snow' ? SNOW_PACE : RAIN_PACE) - 1) * w.wet;   // eases in and out with the weather
+  pace = inWeather(RAIN_PACE, SNOW_PACE);   // eases in and out with the weather
 }
 
 function updateSnowman(dt) {
@@ -1589,8 +1594,21 @@ function updateUmbrella(dt) {
 
 // Which of the hand-drawn people the next passer-by is
 function pickCast() {
-  let n = Math.random();
-  return Object.keys(PASSERBY_CAST).find(k => (n -= PASSERBY_CAST[k]) < 0) || 'kid';
+  const odds = { ...PASSERBY_CAST }, less = CAST_WEATHER[weather.now] || {};
+  for (const k in less) odds[k] *= less[k];
+  if (weather.left < BIKE_CROSSING || weather.kind === 'snow' && weather.wet > 0) odds.bike = 0;      // nor while the last flakes fall
+  let n = Math.random() * Object.values(odds).reduce((a, b) => a + b, 0);
+  return Object.keys(odds).find(k => (n -= odds[k]) < 0) || 'kid';
+}
+
+// 1 in the sun, easing to the given amount as rain or snow sets in
+function inWeather(rain, snow) {
+  return 1 + ((weather.kind === 'snow' ? snow : rain) - 1) * weather.wet;
+}
+
+// Just stepping out from behind a stall, where a bounce could hit them before anyone saw them coming. Not on the way out.
+function justEntered(p) {
+  return !p.fedUp && (p.dir > 0 ? p.x - STALL_W : W - STALL_W - p.x) < ENTRY_SAFE;
 }
 
 function spawnPasserby() {
@@ -1634,7 +1652,7 @@ function updateRelief(dt) {
 const isStanding = p => p.stun > 0 || (p.complain > 0 && p.y >= p.row);
 
 function updateCrowd(dt) {
-  if (blockedFor <= MAX_BLOCKED) spawnIn -= dt;
+  if (blockedFor <= MAX_BLOCKED) spawnIn -= dt * inWeather(RAIN_CROWD, SNOW_CROWD);
   if (spawnIn <= 0) {
     spawnPasserby();
     spawnIn += SPAWN_INTERVAL * rand(1 - SPAWN_JITTER, 1 + SPAWN_JITTER);
@@ -1787,7 +1805,12 @@ function updateFish(dt) {
       return;
     }
 
-    const victim = crowd.find(p => touches(p.x, p.y, PERSON_HIT));
+    let victim = null;
+    for (const p of crowd) {
+      if (!touches(p.x, p.y, PERSON_HIT)) continue;
+      if (justEntered(p)) fish.over = p;                       // and it stays over them, even if they step clear meanwhile
+      else if (p !== fish.over) { victim = p; break; }
+    }
     if (victim) {
       setStrikes(Math.ceil(strikes) + 1);                      // a part-filled X fills up as well
       victim.slapped = true;
