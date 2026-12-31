@@ -28,7 +28,7 @@
 'use strict';
 
 // Shown on the start and game over screens. Raise the last number for each version put online.
-const VERSION = '0.1.43';
+const VERSION = '0.1.44';
 
 // ===========================================================================
 // TUNING. Distances are logical pixels (the world is W x H), times are seconds.
@@ -71,8 +71,8 @@ const SPAWN_JITTER = 0.5;         // +/- fraction of the interval
 const SPAWN_GAP = 66;             // keep a row's entrance clear by this much
 const CROWD_WARMUP = 8;           // seconds of crowd simulated before play starts
 const OFF_EDGE = 12;              // they start and finish this far off the side, so the stalls hide all of them
-const ENTRY_SAFE = 30;            // a passer-by can't be hit until they're this far out from the stall they came from; fish fly over them
 const PERSON_HIT = { w: 14 * PEOPLE_SIZE, h: 42 * PEOPLE_SIZE };
+const ENTRY_SAFE = PERSON_HIT.w;  // a passer-by can't be hit until they're this far (one body width) out from the stall they came from; fish fly over them
 
 // Crowd relief: if there's been no clear shot for a moment, nobody new enters until one opens.
 // Check the effect of any crowd change with: node crowd-check.js
