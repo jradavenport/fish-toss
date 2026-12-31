@@ -28,7 +28,7 @@
 'use strict';
 
 // Shown on the start and game over screens. Raise the last number for each version put online.
-const VERSION = '0.1.44';
+const VERSION = '0.1.45';
 
 // ===========================================================================
 // TUNING. Distances are logical pixels (the world is W x H), times are seconds.
@@ -100,13 +100,13 @@ const STOMP_SPEED = 90;           // how fast angry people stamp their feet
 const COMPLAIN_TIME = 2.5;        // seconds they stand there complaining, blocking shots
 
 // Weather; the throwing doesn't change. Chances of what comes after each kind. With every spell about the same length,
-// these add up to sun 40% of the time, rain 40% and snow 20%, so change them together. Check with weatherMix() in the console.
+// these settle at sun 40% of the time, rain 40% and snow 20%, so change them together. Check with weatherMix() in the console.
 const WEATHER_NEXT = {
   sun:  { rain: 0.75, snow: 0.25 },
   rain: { sun: 0.75, snow: 0.25 },
   snow: { sun: 0.5, rain: 0.5 },
 };
-const WEATHER_START = { sun: 0.4, rain: 0.4, snow: 0.2 };    // and what a round begins with
+const WEATHER_START = { sun: 1 };  // every round begins sunny; list others here, adding up to 1, to vary it
 let WEATHER_ONLY = null;          // keeps one kind of weather, for a look at it
 const RAIN_PACE = 1.35;           // walking speed multiplier in a full shower
 let SNOW_PACE = 0.85;           // and in full snow
@@ -1477,7 +1477,7 @@ function removeCustomer(c) {
 
 // Out of patience: they walk forward into the crowd, stand there complaining, then storm off to one side
 function customerLeaves(c) {
-  if (ANGRY_COST) setStrikes(strikes + ANGRY_COST / 3);
+  if (ANGRY_COST && mode === 'play') setStrikes(strikes + ANGRY_COST / 3);
   if (strikes >= SLAP_LIMIT) freeze = FINAL_SLAP_FREEZE;
   const ahead = COMPLAIN_ROWS.filter(y => y >= c.y + COMPLAIN_STEP).slice(0, 2);
   crowd.push({
@@ -1485,11 +1485,11 @@ function customerLeaves(c) {
     slapped: false, stun: 0, fedUp: true, bubble: c.bubble, cast: c.cast, complain: COMPLAIN_TIME, shirt: c.shirt, pants: c.pants, shoes: c.shoes, skin: c.skin, hair: c.hair,
   });
   removeCustomer(c);
-  sound.customerLeaves();
+  if (mode === 'play') sound.customerLeaves();                // the demo behind the start screen is silent, and costs nothing
 }
 
 function updateCustomers(dt) {
-  if (hasThrown) for (const c of customers) c.patience -= dt;  // no clock while a new player reads the hint
+  for (const c of customers) c.patience -= dt;
   if (!fish) customers.filter(c => c.patience <= 0).forEach(customerLeaves);   // never while a fish is on its way
   for (const v of vacated) v.left -= dt;
   vacated = vacated.filter(v => v.left > 0);
