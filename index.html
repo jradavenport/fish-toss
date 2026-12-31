@@ -28,7 +28,7 @@
 'use strict';
 
 // Shown on the start and game over screens. Raise the last number for each version put online.
-const VERSION = '0.1.47';
+const VERSION = '0.1.48';
 
 // ===========================================================================
 // TUNING. Distances are logical pixels (the world is W x H), times are seconds.
@@ -267,12 +267,19 @@ const HAIRS = ['#1f1a17', '#5c3a28', '#c98b3c', '#d8d8d8'];
 // List several takes of the same sound and the game picks one at random each time.
 // ===========================================================================
 const SOUND_FILES = {
-  throw: ['throw.wav'],
-  slap: ['slap.wav'],
-  catch: ['catch.wav'],
+  // These are all public domain (CC0) from freesound.org/s/ and the number shown
+  throw: ['throw-woosh.mp3'],                // 683101
+  slap: ['slap-juicy.mp3', 'slap-fluid.mp3', 'slap-wet.mp3', 'slap-mud.mp3', 'slap-cement.mp3'],   // 460876, 685205, 495117, 445109, 44203
+  catch: ['catch-splat.mp3'],                // 232135
   scream: ['scream.mp3'],                    // the Wilhelm scream, public domain (CC0): freesound.org/s/813308
   splash: ['splash.mp3'],                    // also CC0: freesound.org/s/845003
 };
+
+// How loud each sound is, from 0 (silent) to 1 (as recorded). The slap is the star; the throw is heard all the time, so it sits low.
+const SOUND_VOLUME = { throw: 0.35, slap: 1, catch: 0.5, scream: 0.7, splash: 1 };
+const ALL_VOLUME = 0.9;          // turns everything down a little, so sounds that overlap don't crackle
+const PITCH_VARY = 0.08;          // these sounds play up to this much higher or lower each time, so repeats don't sound the same
+const PITCH_VARIES = ['throw', 'slap', 'catch'];
 
 const sound = {
   throw() { play('throw'); },
@@ -321,7 +328,7 @@ function playThroughSilentSwitch(fromTouch = false) {
 
 function toggleMute() {
   muted = !muted;
-  if (master) master.gain.value = muted ? 0 : 1;               // also cuts sounds already playing
+  if (master) master.gain.value = muted ? 0 : ALL_VOLUME;               // also cuts sounds already playing
   playThroughSilentSwitch(true);
 }
 
@@ -330,25 +337,34 @@ let muted = false;                // resets when the page reloads
 playThroughSilentSwitch();
 const audio = AudioCtx ? new AudioCtx({ latencyHint: 'interactive' }) : null;
 const master = audio ? audio.createGain() : null;
-if (master) master.connect(audio.destination);
+if (master) { master.gain.value = ALL_VOLUME; master.connect(audio.destination); }
 const takes = {};                 // sound name -> decoded recordings
+
+// iPhones add a moment of silence to the start of an mp3, which would make the sound late. Returns its length in seconds.
+function silenceAtStart(data) {
+  const wave = data.getChannelData(0), loudest = wave.reduce((most, v) => Math.max(most, Math.abs(v)), 0);
+  return Math.max(0, wave.findIndex(v => Math.abs(v) > loudest * 0.02)) / data.sampleRate;
+}
 
 async function loadSound(name, file) {
   try {
     const res = await fetch('sounds/' + file);
     if (!res.ok) throw new Error(res.status);
     const data = await audio.decodeAudioData(await res.arrayBuffer());
-    (takes[name] ||= []).push(data);
+    (takes[name] ||= []).push({ data, skip: silenceAtStart(data) });
   } catch (err) { console.warn(`sounds/${file} didn't load, so it will be silent.`, err); }
 }
 if (audio) for (const name in SOUND_FILES) SOUND_FILES[name].forEach(file => loadSound(name, file));
 
 function play(name) {
   if (!audio || !takes[name] || audio.state !== 'running') return;
-  const source = audio.createBufferSource();
-  source.buffer = pick(takes[name]);
-  source.connect(master);
-  source.start();
+  const source = audio.createBufferSource(), volume = audio.createGain(), take = pick(takes[name]);
+  source.buffer = take.data;
+  if (PITCH_VARIES.includes(name)) source.playbackRate.value = rand(1 - PITCH_VARY, 1 + PITCH_VARY);
+  volume.gain.value = SOUND_VOLUME[name] ?? 1;
+  source.connect(volume);
+  volume.connect(master);
+  source.start(0, take.skip);
 }
 
 // Phones keep sound off until the player touches the screen. On iPhones a tap counts but a drag
